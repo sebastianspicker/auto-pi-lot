@@ -3,16 +3,23 @@
 Plan revision 3, 2026-09-24.
 
 **In short.** auto-pi-lot is built in seven milestones, M0 to M6, made up of numbered *work
-packages* (AP-00 to AP-27). Only the starting scaffold (AP-00) is finished. In progress:
-AP-01 (contracts), AP-26 (the reducer), AP-27 (repository gates), AP-07 (the host; decision
-0008) and, since 8 October 2026, first increments of AP-08 (an in-process session worker,
-decision 0012), AP-09 (a closed Pi session opener), AP-11 (configured checks run by the host,
-workspace fingerprints, one workspace with serialised writers; decision 0011) and AP-12 (check
-and review receipts and an evidence-based acceptance gate; decision 0010). With these, a plan
-runs on a real repository with real Pi sessions from the command line. The evidence recorded
-for the first three predates a restructuring of the code and has to be reviewed again before
-their status can change. Everything else is not started, and none of the 41 acceptance
-scenarios is formally verified yet. [Roadmap: header, table]
+packages* (AP-00 to AP-27). With the in-progress packages below, a plan runs on a real repository with real
+Pi sessions from the command line.
+
+- Finished: only the starting scaffold (AP-00).
+- In progress: AP-01 (contracts), AP-26 (the reducer), AP-27 (repository gates) and AP-07 (the
+  host; decision 0008).
+- In progress, first increments since 8 October 2026:
+  - AP-08, an in-process session worker (decision 0012);
+  - AP-09, a closed Pi session opener;
+  - AP-11, configured checks run by the host, workspace fingerprints, one workspace with
+    serialised writers (decision 0011);
+  - AP-12, check and review receipts and an evidence-based acceptance gate (decision 0010).
+- Not started: everything else. None of the 41 acceptance scenarios is formally verified yet.
+
+The evidence recorded for the first three in-progress packages listed above predates a
+restructuring of the code and has to be reviewed again before their status can change.
+[Roadmap: header, table]
 
 *About this page.* It is a plain-language edition of the roadmap for engineers and
 engineering leads who want to know where the project stands and what comes next. Bracketed
@@ -30,10 +37,9 @@ This page only gives an overview. The authoritative sources are:
 
 ## Recent change: three packages instead of seven
 
-In plan revision 3 the code was reorganised into three packages, as recorded in
-decision 0004: the former `contracts` and `engine`
-packages were merged into `core`, and the former `pi-adapter` and `pi-extension` packages
-were merged into `pi`. The [architecture page](architecture.md) describes the result. This is
+In plan revision 3 the code was reorganised into three packages, as recorded in decision 0004:
+the former `contracts` and `engine` packages were merged into `core`, and the former
+`pi-adapter` and `pi-extension` packages were merged into `pi`. The [architecture page](architecture.md) describes the result. This is
 why the evidence for AP-01, AP-26 and AP-27 needs a fresh review: it describes the code
 before the reorganisation. [Roadmap: header, last paragraph]
 
@@ -73,8 +79,8 @@ policy), AP-04 (the storage decision) and worktrees with serial integration (AP-
 
 - **AP-16, the early live baseline**, needs a working bounded flat path and explicit
   authorisation to spend money on a model provider. Missing credentials or authorisation hold
-  up only this measurement; they do not block the offline engineering work. [Roadmap:
-  AP-16 paragraph]
+  up only this measurement; they do not block the offline engineering work.
+  [Roadmap: AP-16 paragraph]
 - Before any live model call, the system must check each final request before it is sent
   (*final-payload admission*) and account for its cost. More advanced ways of reducing what
   a model is shown come after the basic path works. [Roadmap: AP-16 paragraph]
@@ -86,8 +92,8 @@ policy), AP-04 (the storage decision) and worktrees with serial integration (AP-
 - Calling the product **effective** additionally needs AP-16 and AP-24, the two measurements
   on real tasks.
 - Neither documentation nor tests from the predecessor project count as evidence for these
-  gates. Each package has a current status; no acceptance scenario is
-  fully verified. [Roadmap: release paragraph]
+  gates. Each package has a current status; no acceptance scenario is fully verified.
+  [Roadmap: release paragraph]
 
 ## History
 
@@ -95,16 +101,14 @@ A [foundation-hardening proposal](archive/2026-09-24-foundation-hardening.md) su
 building the pure decision logic before storage (AP-26) and adding automatic repository
 checks (AP-27); both have been included since plan revision 2. Plan revision 3 then
 reorganised the seven original scaffold packages into three, `core`, `pi` and `cli`, per
-decision 0004; see [architecture](architecture.md).
-[Roadmap: last paragraph]
+decision 0004; see [architecture](architecture.md). [Roadmap: last paragraph]
 
 ## Limitations of this overview
 
 - Status here is a snapshot of plan revision 3 (2026-09-24), updated for the host on
   2026-10-05. The design document is authoritative if the two disagree.
 - The design document (§13) describes AP-01 to AP-25 as unimplemented work, while this page
-  lists AP-01 as in progress. Both are true: work has started but
-  nothing in AP-01 is complete. [Design §13; Roadmap: header]
+  lists AP-01 as in progress. Both are true: work has started but nothing in AP-01 is complete. [Design §13; Roadmap: header]
 - The descriptions of later milestones are plans, not commitments to dates; the sources give
   no dates.
 

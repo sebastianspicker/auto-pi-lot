@@ -102,8 +102,8 @@ auto-pi-lot artifact <logArtifactId>
 
 Progress goes to stderr; the final structured JSON report goes to stdout. When a task's result
 is rejected, the progress lines say why: a failed check, or a review that failed or left a
-criterion unclear. An unclear verdict counts as a failed attempt, so write concrete criteria. `--quiet` suppresses
-progress. Exit 0 means success; failed or cancelled runs exit 1. Journal replay or evidence
+criterion unclear. An unclear verdict counts as a failed attempt, so write concrete criteria.
+`--quiet` suppresses progress. Exit 0 means success; failed or cancelled runs exit 1. Journal replay or evidence
 integrity failures may exit 2. Use `auto-pi-lot <command> --help` for syntax.
 
 From inside Pi, start Pi in your project with
@@ -118,10 +118,12 @@ Check commands are executable/argument pairs, without a shell. They run under an
 allowlist and a timeout; provider API keys are not inherited through the environment. Commands
 the model runs with its `bash` tool get the same allowlisted environment (`PATH`, `HOME`, locale,
 shell and temporary-directory variables, plus `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`).
-Anything else, such as `SSH_AUTH_SOCK` or proxy settings, is not passed on. This keeps exported API keys out of the model's
-shell. It is not a sandbox: the model can still read any file your user can, including Pi's
-credential store. They
-still have your operating system user's file access. Only use commands and repositories you trust.
+Anything else, such as `SSH_AUTH_SOCK` or proxy settings, is not passed on. This keeps exported
+API keys out of the model's shell.
+
+It is not a sandbox: those commands still have your operating system user's file access, and the
+model can read any file your user can, including Pi's credential store. Only use commands and
+repositories you trust.
 
 ```json
 {
@@ -160,6 +162,7 @@ report repair, and checks. At expiry the worker requests cancellation, kills a r
 process group on POSIX, and records `deadline_exceeded` after cleanup. An in-process SDK that
 ignores cancellation can still stall; a replacement never starts while that attempt is active.
 Token enforcement uses provider-reported usage; missing usage is recorded as unknown.
+
 `maxTokens` is the sum, over every model call in the attempt, of the input and output tokens the
 provider reports. Each call re-sends the conversation so far, so without prompt caching the total
 grows much faster than the number of tool calls; cached input that the provider reports
@@ -175,11 +178,13 @@ Limits on tokens and retries are not a monetary spending guarantee.
 Before the first attempt of a new Pi run, auto-pi-lot records a **restore point**. It is a commit
 of the files in the git repository that contains the workspace, kept under
 `refs/auto-pi-lot/restore/<runId>`. It includes uncommitted changes and untracked files that are
-not ignored; gitignored files are not included. It leaves out `.auto-pi-lot/`, and records submodules only as their commit, not
-their files. HEAD, the index and your files are not
+not ignored; gitignored files are not included. It leaves out `.auto-pi-lot/`, and records
+submodules only as their commit, not their files. HEAD, the index and your files are not
 touched, and no hooks run. If the tree had uncommitted changes, the run warns and edits on top
-of them. `run` prints the ref and reports it as `restorePoint`. To bring files back to that
-state, run `git -C <repository root> restore --source=refs/auto-pi-lot/restore/<runId> --worktree -- <workspace path>`
+of them. `run` prints the ref and reports it as `restorePoint`.
+
+To bring files back to that state, run
+`git -C <repository root> restore --source=refs/auto-pi-lot/restore/<runId> --worktree -- <workspace path>`
 yourself; `run` prints the exact command, with the workspace path relative to the repository
 root (`.` when the workspace is the root). It overwrites edits you made in that path after the
 run started too. Files the run created are not removed by that; check `git status`.
@@ -229,8 +234,9 @@ calls and their output, errors, and token usage) to
 `.auto-pi-lot/sessions/run-<runId>/<timestamp>_sha256-<hex>.jsonl`, where `sha256:<hex>` is the
 attempt ID (progress lines show its first 12 hex digits); `run` and `inspect` print the
 directory as `sessions`. Use it to see what a failed attempt did. A transcript holds everything
-the model read or printed, so review it before sharing. A custom Pi
-journal must be outside the workspace or under `.auto-pi-lot/` so its writes do not change the
+the model read or printed, so review it before sharing.
+
+A custom Pi journal must be outside the workspace or under `.auto-pi-lot/` so its writes do not change the
 source fingerprint.
 
 ## Try it without a model

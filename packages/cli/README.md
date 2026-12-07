@@ -5,15 +5,14 @@ Local composition entry point and the operator's command line. `demo`, `trace`, 
 
 - `node packages/cli/dist/index.js demo` (also `npm run demo`) prints a validated graph and its
   initial ready nodes without running anything.
-- `node packages/cli/dist/index.js trace` prints a JSON trace (`formatVersion: 3`) of four scripted host scenarios
-  (`happy-path`, `retry-and-fencing`, `cancellation`, `repair`) run through the real run reducer
-  (`decide`) from `@auto-pi-lot/core`: every journal event sent in, whether the reducer applied
-  or rejected it, the commands it emitted, and the resulting run, node and attempt state after each
-  step (format 3 added the per-step `attempts` snapshot).
+- `node packages/cli/dist/index.js trace` prints a JSON trace (`formatVersion: 3`) of four
+  scripted host scenarios (`happy-path`, `retry-and-fencing`, `cancellation`, `repair`) run
+  through the real run reducer (`decide`) from `@auto-pi-lot/core`. For each step it records every
+  journal event sent in, whether the reducer applied or rejected it, the commands it emitted, and
+  the resulting run, node and attempt state (format 3 added the per-step `attempts` snapshot).
   Output is deterministic (fixed timestamps and event ids) so it can be diffed or committed as a
   fixture. `packages/cli/src/trace.ts` documents the output format; it is consumed by the
   GitHub Pages trace viewer in `site/`.
-
 - `node packages/cli/dist/index.js validate <graph.json> [--strict]` checks any graph file with
   `validateGraph` from `@auto-pi-lot/core` and prints JSON. An invalid graph prints
   `{ mode, file, ok: false, issues }` with every issue's `code`, `path` and `message`. A valid
@@ -35,59 +34,77 @@ auto-pi-lot run [--graph <file> [--run-id <id>] | --resume <runId>] [--worker fa
 (`npm run fake-run` is `run` with no arguments.) Executes the example graph, or the plan in
 `--graph`, end to end through `RunHost` from `@auto-pi-lot/host`, or resumes a run from its
 journal by replay and reconciles whatever was still open (decision 0008). Every applied event is
-appended to `<journal>/run-<encoded runId>.jsonl` before the host acts on it. `--run-id <id>`
-replaces the plan's `runId`, so the same plan file can start another run without editing it; it
-requires `--graph`. `--graph` and `--resume` cannot be combined; the limit flags are rejected with `--resume` (the journal records
-the policy). A resume must say `--worker fake` or `--worker pi`, the kind the run was started
-with; it must match the recorded execution manifest. A fake resume of a run that has an
-evidence directory is also refused. The workspace must be a
-directory other than the file system root or your home directory; with `--worker pi` (also for
-`--dry-run`) it must be inside a git repository, so the run's edits can be reviewed and restored;
-resuming a run that has already finished only replays it and needs no repository. `--model`, `--thinking` and `--allow-warnings` only matter with `--worker pi`.
+appended to `<journal>/run-<encoded runId>.jsonl` before the host acts on it.
+
+- `--run-id <id>` replaces the plan's `runId`, so the same plan file can start another run
+  without editing it; it requires `--graph`.
+- `--graph` and `--resume` cannot be combined. The limit flags are rejected with `--resume`
+  (the journal records the policy).
+- A resume must say `--worker fake` or `--worker pi`, the kind the run was started with; it must
+  match the recorded execution manifest. A fake resume of a run that has an evidence directory
+  is also refused.
+- The workspace must be a directory other than the file system root or your home directory.
+  With `--worker pi` (also for `--dry-run`) it must be inside a git repository, so the run's
+  edits can be reviewed and restored. Resuming a run that has already finished only replays it
+  and needs no repository.
+- `--model`, `--thinking` and `--allow-warnings` only matter with `--worker pi`.
 
 **Workers.** `--worker fake` is the scripted worker and gate. It is the default only for the
 example graph: with no `--graph` it runs the example under a fresh run id and crashes
 `implement`'s first attempt so the journal shows a retry under a new fencing token. `--graph`
 requires an explicit `--worker`; with `--worker fake` every attempt of the plan succeeds without
 running anything. Every fake run of a plan file, and every fake resume, says `SIMULATED` on
-stderr (also with `--quiet`). Nothing is written under
-`.auto-pi-lot/evidence` for a fake run (it uses memory stores).
+stderr (also with `--quiet`). Nothing is written under `.auto-pi-lot/evidence` for a fake run
+(it uses memory stores).
 
 `--worker pi` requires `--graph` or `--resume`. It runs each attempt as a Pi session in the
 workspace, runs the checks your configuration defines and accepts results on recorded evidence.
 Be aware that it **spends model credit**, **edits the workspace in place**, is **not sandboxed**
-(a worktree or the tool allowlist is not a sandbox), and **serialises all attempts** (`maxConcurrent: 1` and
-`maxConcurrentWriters: 1`, decision 0013). It needs Pi credentials (log in once with `pi`) or a
-model you name with `--model provider/id` (split at the first slash) or `model` in the
-configuration. Before any session is opened it reads and validates the plan (invalid: exit 1,
-issues printed like `validate`), checks that every `checks` entry names a configured profile
-(`unknown_check_profile`: exit 1), and refuses a plan with lint warnings unless `--allow-warnings`
-(the warnings are printed to stdout, exit 1). A missing credential or unknown model exits 1 with
-the message. Press Ctrl-C once to cancel the run (`cancel_requested`, "operator interrupt":
-sessions are aborted and a running check is killed); a second press signals running checks and exits 130 without waiting, retaining ownership locks.
-SIGTERM follows the same cancellation path.
-If the host itself stops (a corrupt store, a failed append), every running attempt is cancelled
-and the command exits 1 with the reason. Worker log lines have control characters escaped.
+(a worktree or the tool allowlist is not a sandbox), and **serialises all attempts**
+(`maxConcurrent: 1` and `maxConcurrentWriters: 1`, decision 0013).
+
+It needs Pi credentials (log in once with `pi`) or a model you name with `--model provider/id`
+(split at the first slash) or `model` in the configuration. A missing credential or unknown
+model exits 1 with the message.
+
+Before any session is opened, it:
+
+- reads and validates the plan (invalid: exit 1, issues printed like `validate`);
+- checks that every `checks` entry names a configured profile (`unknown_check_profile`: exit 1);
+- refuses a plan with lint warnings unless `--allow-warnings` (the warnings are printed to
+  stdout, exit 1).
+
+Press Ctrl-C once to cancel the run (`cancel_requested`, "operator interrupt": sessions are
+aborted and a running check is killed). A second press signals running checks and exits 130
+without waiting, retaining ownership locks. SIGTERM follows the same cancellation path. If the
+host itself stops (a corrupt store, a failed append), every running attempt is cancelled and the
+command exits 1 with the reason. Worker log lines have control characters escaped.
 
 **Configuration and state.** The workspace is `--workspace` (default: the current directory). The
 configuration is `--config` (default `<workspace>/auto-pi-lot.json`, validated strictly with
-`ProjectConfigSchema`: `schemaVersion`, `checks`, optional `finalChecks`, `model`, `thinkingLevel`, `policy`). A
-missing default file means no checks; a missing `--config` file, or an invalid one, is exit 2.
-The policy is the defaults (fake: 2 concurrent, 2 attempts per node; pi: 1 concurrent attempt, 1 writer, 2 attempts per node), overridden
-by `config.policy`, overridden by `--max-concurrent`, `--max-attempts` and `--max-writers`
-(positive integers). Runtime state lives under `<workspace>/.auto-pi-lot/` (gitignored):
+`ProjectConfigSchema`: `schemaVersion`, `checks`, optional `finalChecks`, `model`,
+`thinkingLevel`, `policy`). A missing default file means no checks; a missing `--config` file,
+or an invalid one, is exit 2.
+
+The policy is the defaults (fake: 2 concurrent, 2 attempts per node; pi: 1 concurrent attempt,
+1 writer, 2 attempts per node), overridden by `config.policy`, overridden by `--max-concurrent`,
+`--max-attempts` and `--max-writers` (positive integers).
+
+Runtime state lives under `<workspace>/.auto-pi-lot/` (gitignored): `journal/` (override with
+`--journal`), `evidence/`, `artifacts/` and, for pi, `sessions/run-<encoded runId>/` with one Pi
+JSONL transcript per attempt, named `<timestamp>_sha256-<hex>.jsonl` for attempt ID
+`sha256:<hex>`.
+
 A new pi run first records a restore point. It commits the files of the repository that
 contains the workspace, except gitignored files (not included) and `.auto-pi-lot/` at any depth
 (submodules only as their commit). The printed restore command is limited to the workspace's
 path relative to the repository root (`.` when they are the same) and, like any restore,
-overwrites edits made in that path after the run started.
-It does this through a temporary index inside the git directory, so HEAD, the index and the
-files stay as they are, and keeps the commit under
-`refs/auto-pi-lot/restore/<encoded runId, dots as %2e>`. The ref is printed on stderr, along
-with a warning when the tree was dirty, and reported as `restorePoint` (`ref`, `commit`, `root`,
-`dirty`). If the restore point cannot be created, the run exits 1 before any session opens.
-`journal/` (override with `--journal`), `evidence/`, `artifacts/` and, for pi, `sessions/run-<encoded runId>/`
-with one Pi JSONL transcript per attempt, named `<timestamp>_sha256-<hex>.jsonl` for attempt ID `sha256:<hex>`.
+overwrites edits made in that path after the run started. It does this through a temporary index
+inside the git directory, so HEAD, the index and the files stay as they are, and keeps the commit
+under `refs/auto-pi-lot/restore/<encoded runId, dots as %2e>`. The ref is printed on stderr,
+along with a warning when the tree was dirty, and reported as `restorePoint` (`ref`, `commit`,
+`root`, `dirty`). If the restore point cannot be created, the run exits 1 before any session
+opens.
 
 **Progress.** Unless `--quiet`, stderr gets one line per applied event (`HH:MM:SS`, event type,
 `node=`, `attempt=` (first 12 characters after `sha256:`), `decision=`, `category=`, `reason=`)
@@ -95,8 +112,8 @@ and the worker's log lines prefixed `worker:`. They include the acceptance gate'
 every rejection (`node <id> rejected: …`), for example a review that left a criterion unclear.
 
 **Output** (stdout, JSON): `mode: "run"`, `worker`, for pi also `route` (`provider`, `id`),
-`workspace` and, once it exists, `sessions` (the transcript directory), then `runId`, `journal`, `resumed`, `graphFile` (null for the example), `tornTail`,
-`finalStatus`, `events` (summaries), `rejections`, `nodes`, `evidence`, `execution`, `verification`,
+`workspace` and, once it exists, `sessions` (the transcript directory), then `runId`, `journal`,
+`resumed`, `graphFile` (null for the example), `tornTail`, `finalStatus`, `events` (summaries), `rejections`, `nodes`, `evidence`, `execution`, `verification`,
 `finalChecks` (final receipts with log IDs) and `replayMatches`.
 `evidence` maps each node id to its attempts: `{ attemptId, proposal?, checks, reviews,
 acceptance? }`, built from the evidence store (empty lists for the fake worker). Output is not
@@ -105,15 +122,15 @@ deterministic (real clock, random ids); use `trace` for fixtures.
 **Exit codes.** 0: the run succeeded and the journal replays to the live state. 1: the run ended
 failed or cancelled, the arguments were wrong, the plan was invalid, had unknown checks or
 unaccepted lint warnings, Pi could not be set up, or a run id that already has a journal was
-started (use `--resume`, or `--run-id` for a new run). 2: the plan or configuration could not be read or is invalid, evidence
-is corrupt, or replay and live state disagree.
+started (use `--resume`, or `--run-id` for a new run). 2: the plan or configuration could not be
+read or is invalid, evidence is corrupt, or replay and live state disagree.
 
 **Preview.** `--dry-run` performs plan/config validation and checks for existing journals and
 ownership locks, then prints `mode: "preflight"`, the workspace, policy, tasks with effective
 timeouts, dependencies, check commands, warnings, and effects. No files, sessions, or processes
 are created. Model/credential readiness is explicitly `not_checked`; a null model
-route means Pi will select its default during a real run; thinking defaults to `off`. Executable availability is not tested.
-Resume previews use the journal's policy and execution manifest and do not reconcile or write the journal.
+route means Pi will select its default during a real run; thinking defaults to `off`. Executable
+availability is not tested. Resume previews use the journal's policy and execution manifest and do not reconcile or write the journal.
 
 **Ownership.** Real runs hold `<workspace>/.auto-pi-lot/run.lock`; all runs hold
 `<journal>/.writer.lock`. Locks use exclusive file creation and are released after cleanup.
@@ -155,8 +172,8 @@ naming the file). If the workspace `package.json` has scripts named `test`, `lin
 timeout; data only, never run by `init`), otherwise `checks: []`. The plan has an `implement`
 node (naming those checks) feeding a `review` node, and a `runId` of `<dirname>-<yyyymmdd-hhmmss>`;
 a run id with a journal cannot be started twice, so start every further run of the same plan with
-`run --run-id <new id>` (or change the plan's `runId`). Prints `{ mode: "init", config, plan, checks }` (the two file paths and the check
-ids, and `gitignored`: whether `.auto-pi-lot/` was appended to `.gitignore`) and a hint on
+`run --run-id <new id>` (or change the plan's `runId`). Prints
+`{ mode: "init", config, plan, checks }` (the two file paths and the check ids, and `gitignored`: whether `.auto-pi-lot/` was appended to `.gitignore`) and a hint on
 stderr. `--force` replaces regular files only, never a link. Exit 0, or 1 on bad arguments or an
 existing file.
 
