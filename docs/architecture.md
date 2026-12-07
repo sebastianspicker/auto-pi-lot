@@ -2,7 +2,7 @@
 
 **In short.** Today auto-pi-lot is five small packages: `core` makes the decisions (it checks
 plans and decides what should happen next in a run), `host` drives those decisions against
-pluggable *ports* (the event log, the workers, the evidence store and the acceptance gate) and
+pluggable _ports_ (the event log, the workers, the evidence store and the acceptance gate) and
 judges results from recorded evidence, `worker` runs one attempt at a time through a coding
 session in your repository and runs your checks, `pi` connects to Pi sessions, and `cli` wires
 it all together. A plan runs end to end with real Pi sessions (`run --worker pi`) or with the
@@ -10,33 +10,33 @@ fake worker, is journaled and survives a restart. The code is split so that the 
 part (`core`) can never reach into the Pi-specific part or into any effect, and the linter
 checks this on every change. [Architecture: What runs today, Packages]
 
-*About this page.* It is a plain-language edition of the architecture page for engineers and
+_About this page._ It is a plain-language edition of the architecture page for engineers and
 engineering leads who want to understand what the code does today and how it is organised,
 without knowing its internals. Code names are kept in `code font` so the page still maps onto
 the source. Bracketed references such as [Architecture: State] point to the section of the
 original document this edition was rewritten from; the originals are in the Git history at
-commit `bf04bd0`. Terms in *italics* on first use are defined in the [glossary](#glossary).
+commit `bf04bd0`. Terms in _italics_ on first use are defined in the [glossary](#glossary).
 For the finished product see the [design document](design.md); for progress see the
 [roadmap](roadmap.md).
 
 ## What runs today
 
-- **Plan checking.** A plan (*task graph*) arrives as untrusted data. It is read strictly
+- **Plan checking.** A plan (_task graph_) arrives as untrusted data. It is read strictly
   against a schema, then checked for meaning. The result is either a `ValidatedGraph`, a type
   that only the checker can produce, or a list of every problem found, each with a typed
   reason. [Architecture: What runs today]
 - **The run reducer.** `decide(state, event) → { state, commands, rejection? }` is the one
-  function that decides how a run proceeds. It is *pure* (it only computes; it has no side
-  effects) and *total* (it returns an answer for every possible input). It currently handles
+  function that decides how a run proceeds. It is _pure_ (it only computes; it has no side
+  effects) and _total_ (it returns an answer for every possible input). It currently handles
   a single, flat plan, meaning no task starts a sub-plan. It covers: reserving a slot before
   starting an attempt, under a limit on how many run at once; a bounded number of retries;
   the two kinds of dependency ("needs a result" and "needs an accepted result");
-  *fencing tokens*; the host's acceptance decisions; and cancellation. `replay(events)` runs
+  _fencing tokens_; the host's acceptance decisions; and cancellation. `replay(events)` runs
   a saved sequence of events through `decide` to rebuild the state. When a task runs out of
   attempts, the tasks waiting on it are marked failed rather than left waiting
   (decision 0006). An
   "accepted" decision must cite at least one receipt, or the reducer rejects it. [Architecture: What runs
-  today]
+today]
 
   A task whose result other tasks check is accepted only after every checking task has an
   accepted result for that exact attempt. A failing finding rejects the task that produced the
@@ -46,9 +46,9 @@ For the finished product see the [design document](design.md); for progress see 
   decision 0007). How receipts turn into
   that finding is still the host's job.
 - **The host.** `RunHost` (`packages/host`) is the loop the reducer protocol below describes:
-  it parses each event, runs `decide`, appends the event to a *journal store*, and only then
-  carries out the commands: it starts an attempt on the *worker port*, asks the *acceptance
-  gate* for a decision, or cancels an attempt. Worker outcomes and gate verdicts come back as
+  it parses each event, runs `decide`, appends the event to a _journal store_, and only then
+  carries out the commands: it starts an attempt on the _worker port_, asks the _acceptance
+  gate_ for a decision, or cancels an attempt. Worker outcomes and gate verdicts come back as
   new events the host writes itself. `RunHost.resume` rebuilds a run from its journal by
   replay and then reconciles what was in flight (decision
   0008). The package ships an in-memory
@@ -89,22 +89,22 @@ For the finished product see the [design document](design.md); for progress see 
   model; `run --dry-run` previews validated configuration without writes or model setup. `demo` prints the example plan and
   `trace` runs four scripted scenarios through the real reducer for the
   [trace viewer](https://sebastianspicker.github.io/auto-pi-lot/) (`site/`). [Architecture:
-  What runs today]
+What runs today]
 
 The actions on the outside world are the host's journal, evidence and artifact writes, the
 worker's check processes, and the model calls made through the Pi session the `cli` composes.
-Everything else exists as the reducer's *commands* (instructions for the host) and as the
+Everything else exists as the reducer's _commands_ (instructions for the host) and as the
 ports the host is given. [Architecture: What runs today]
 
 ## Packages
 
-| Package | Responsible for | May use |
-| --- | --- | --- |
-| [`@auto-pi-lot/core`](../packages/core/README.md) | The deterministic, provider-neutral core: data formats on the wire and their canonical identities, the plan format and its checking, the vocabulary of run states, journal events, the reducer and replay, evidence records, and the session interface | `zod` (a schema library) and `node:crypto` |
-| [`@auto-pi-lot/host`](../packages/host/README.md) | The host loop (`RunHost`), the journal, evidence and artifact stores, the evidence gate, and the scripted fake worker and gate | `@auto-pi-lot/core` and Node's file system |
-| [`@auto-pi-lot/worker`](../packages/worker/README.md) | The session worker, the check runner, the workspace fingerprint and the task packet | `@auto-pi-lot/core` and Node's file system and child processes |
-| [`@auto-pi-lot/pi`](../packages/pi/README.md) | Everything tied to the Pi SDK: the session adapter, the session opener and the Pi extension entry point | Only the session part of core (`@auto-pi-lot/core/session`), and the Pi SDK |
-| [`@auto-pi-lot/cli`](../packages/cli/README.md) | The operator's entry point (`init`, `validate`, `check`, `run`, `inspect`, `status`, `artifact`, `demo`, `trace`) and the place where the parts are wired together | `@auto-pi-lot/core`, `@auto-pi-lot/host`, `@auto-pi-lot/worker`, `@auto-pi-lot/pi` |
+| Package                                               | Responsible for                                                                                                                                                                                                                                        | May use                                                                            |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
+| [`@auto-pi-lot/core`](../packages/core/README.md)     | The deterministic, provider-neutral core: data formats on the wire and their canonical identities, the plan format and its checking, the vocabulary of run states, journal events, the reducer and replay, evidence records, and the session interface | `zod` (a schema library) and `node:crypto`                                         |
+| [`@auto-pi-lot/host`](../packages/host/README.md)     | The host loop (`RunHost`), the journal, evidence and artifact stores, the evidence gate, and the scripted fake worker and gate                                                                                                                         | `@auto-pi-lot/core` and Node's file system                                         |
+| [`@auto-pi-lot/worker`](../packages/worker/README.md) | The session worker, the check runner, the workspace fingerprint and the task packet                                                                                                                                                                    | `@auto-pi-lot/core` and Node's file system and child processes                     |
+| [`@auto-pi-lot/pi`](../packages/pi/README.md)         | Everything tied to the Pi SDK: the session adapter, the session opener and the Pi extension entry point                                                                                                                                                | Only the session part of core (`@auto-pi-lot/core/session`), and the Pi SDK        |
+| [`@auto-pi-lot/cli`](../packages/cli/README.md)       | The operator's entry point (`init`, `validate`, `check`, `run`, `inspect`, `status`, `artifact`, `demo`, `trace`) and the place where the parts are wired together                                                                                     | `@auto-pi-lot/core`, `@auto-pi-lot/host`, `@auto-pi-lot/worker`, `@auto-pi-lot/pi` |
 
 Which package may import which (arrows point from the importer to what it imports):
 
@@ -139,15 +139,15 @@ the session interface, code tied to the Pi SDK cannot reach into run decisions, 
 Each rule is checked automatically by the Biome linter when `npm run lint` runs, so a
 violation fails the build rather than depending on review. [Architecture: Enforcement]
 
-| Rule | Checked by |
-| --- | --- |
-| A package may only use libraries declared in its own `package.json`. Only `pi` declares the Pi SDK, and no package declares `cli`. | Biome `noUndeclaredDependencies` |
-| Code in `core/src` may only use `zod`, `node:crypto` and its own files. | Biome `noRestrictedImports`, set for `packages/core/src` |
-| Code in `host/src` may only use `@auto-pi-lot/core`, the Node built-ins `crypto`, `fs` and `path`, and its own files. | Biome `noRestrictedImports`, set for `packages/host/src` |
-| Code in `worker/src` may only use `@auto-pi-lot/core`, the Node built-ins `child_process`, `crypto`, `fs`, `os` and `path`, and its own files. | Biome `noRestrictedImports`, set for `packages/worker/src` |
-| `pi` uses `@auto-pi-lot/core/session`, never the whole of `@auto-pi-lot/core`. | Biome `noRestrictedImports`, set for `packages/pi` |
-| No circular imports, including type-only ones and ones across packages. | Biome `noImportCycles` (`ignoreTypes: false`) |
-| No file may reach directly into another package's `src` or `dist` folder. TypeScript's project references would otherwise quietly allow this. | Biome `noRestrictedImports`, set for `packages/*/src` and repeated in the `core` and `pi` settings, because a package-specific setting replaces the general one |
+| Rule                                                                                                                                           | Checked by                                                                                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A package may only use libraries declared in its own `package.json`. Only `pi` declares the Pi SDK, and no package declares `cli`.             | Biome `noUndeclaredDependencies`                                                                                                                                |
+| Code in `core/src` may only use `zod`, `node:crypto` and its own files.                                                                        | Biome `noRestrictedImports`, set for `packages/core/src`                                                                                                        |
+| Code in `host/src` may only use `@auto-pi-lot/core`, the Node built-ins `crypto`, `fs` and `path`, and its own files.                          | Biome `noRestrictedImports`, set for `packages/host/src`                                                                                                        |
+| Code in `worker/src` may only use `@auto-pi-lot/core`, the Node built-ins `child_process`, `crypto`, `fs`, `os` and `path`, and its own files. | Biome `noRestrictedImports`, set for `packages/worker/src`                                                                                                      |
+| `pi` uses `@auto-pi-lot/core/session`, never the whole of `@auto-pi-lot/core`.                                                                 | Biome `noRestrictedImports`, set for `packages/pi`                                                                                                              |
+| No circular imports, including type-only ones and ones across packages.                                                                        | Biome `noImportCycles` (`ignoreTypes: false`)                                                                                                                   |
+| No file may reach directly into another package's `src` or `dist` folder. TypeScript's project references would otherwise quietly allow this.  | Biome `noRestrictedImports`, set for `packages/*/src` and repeated in the `core` and `pi` settings, because a package-specific setting replaces the general one |
 
 ## How a run works
 
@@ -315,15 +315,15 @@ Where in the code: [packages/core/src/run/state.ts](../packages/core/src/run/sta
 
 All state a run leaves behind, relative to the workspace. Nothing here is committed to Git.
 
-| Location | Holds | Written by |
-| --- | --- | --- |
-| `auto-pi-lot.json`, `auto-pi-lot.plan.json` | Check profiles, policy, model; the plan | `init`, then you |
-| `.auto-pi-lot/journal/run-<runId>.jsonl` | The append-only event log, the source of truth for a run | `FileJournalStore` |
-| `.auto-pi-lot/evidence/run-<runId>/<kind>-<hex>.json` | Proposals, check and review receipts, acceptance records, content-addressed | `FileEvidenceStore` |
-| `.auto-pi-lot/artifacts/<hex>` | Check logs, content-addressed | `FileArtifactStore` |
-| `.auto-pi-lot/sessions/run-<runId>/*.jsonl` | Pi session transcripts, one per attempt | Pi, via the session opener |
-| `.auto-pi-lot/run.lock`, `<journal>/.writer.lock` | Workspace and journal ownership (PID, host, start time) | CLI lock |
-| `refs/auto-pi-lot/restore/<runId>` (git ref) | A commit of the tree before the first attempt | `createRestorePoint` |
+| Location                                              | Holds                                                                       | Written by                 |
+| ----------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
+| `auto-pi-lot.json`, `auto-pi-lot.plan.json`           | Check profiles, policy, model; the plan                                     | `init`, then you           |
+| `.auto-pi-lot/journal/run-<runId>.jsonl`              | The append-only event log, the source of truth for a run                    | `FileJournalStore`         |
+| `.auto-pi-lot/evidence/run-<runId>/<kind>-<hex>.json` | Proposals, check and review receipts, acceptance records, content-addressed | `FileEvidenceStore`        |
+| `.auto-pi-lot/artifacts/<hex>`                        | Check logs, content-addressed                                               | `FileArtifactStore`        |
+| `.auto-pi-lot/sessions/run-<runId>/*.jsonl`           | Pi session transcripts, one per attempt                                     | Pi, via the session opener |
+| `.auto-pi-lot/run.lock`, `<journal>/.writer.lock`     | Workspace and journal ownership (PID, host, start time)                     | CLI lock                   |
+| `refs/auto-pi-lot/restore/<runId>` (git ref)          | A commit of the tree before the first attempt                               | `createRestorePoint`       |
 
 Run IDs are encoded into file names by `encodeRunId`. The whole `.auto-pi-lot/` directory is
 excluded from the workspace fingerprint, so writing state never looks like a source change.
@@ -339,26 +339,26 @@ layout is spelled out),
 
 In the order a newcomer would read it:
 
-| Path | Responsibility |
-| --- | --- |
-| [packages/cli/src/index.ts](../packages/cli/src/index.ts) | Command dispatch: `init`, `validate`, `check`, `run`, `inspect`, … |
-| [packages/cli/src/run.ts](../packages/cli/src/run.ts) | `runRun`: loads config and plan, wires the ports, starts or resumes the host, prints the report |
-| [packages/core/src/graph/](../packages/core/src/graph) | Plan schema (`spec.ts`), checking (`validate.ts`) and warnings (`lint.ts`) |
-| [packages/core/src/run/decide.ts](../packages/core/src/run/decide.ts) | The reducer: every scheduling, retry, acceptance and cancellation decision |
-| [packages/core/src/run/ports.ts](../packages/core/src/run/ports.ts) | The interfaces the host is given: journal, worker, gate, evidence, artifacts, verifier |
-| [packages/host/src/host.ts](../packages/host/src/host.ts) | `RunHost`: decide, persist, then act; resume and reconcile |
-| [packages/host/src/gate.ts](../packages/host/src/gate.ts) | `EvidenceGate`: accept or reject from recorded evidence |
-| [packages/worker/src/session-worker.ts](../packages/worker/src/session-worker.ts) | `SessionWorker`: one attempt through a coding session, then checks and proposal |
-| [packages/worker/src/check-runner.ts](../packages/worker/src/check-runner.ts) | Runs one check profile as a process: no shell, env allowlist, timeout, logs |
-| [packages/core/src/session.ts](../packages/core/src/session.ts) | `CodingSession`, the provider-neutral session interface |
-| [packages/pi/src/opener.ts](../packages/pi/src/opener.ts) | Opens a closed Pi SDK session per attempt; `map-event.ts` translates its events |
-| [packages/pi/src/extension.ts](../packages/pi/src/extension.ts) | The `/graph` commands inside Pi |
-| [packages/host/src/fakes.ts](../packages/host/src/fakes.ts) | `ScriptedWorker` and `ScriptedGate` for runs without a model |
-| [packages/cli/src/trace.ts](../packages/cli/src/trace.ts), [site/](../site) | Scripted scenarios and the trace viewer they feed |
+| Path                                                                              | Responsibility                                                                                  |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| [packages/cli/src/index.ts](../packages/cli/src/index.ts)                         | Command dispatch: `init`, `validate`, `check`, `run`, `inspect`, …                              |
+| [packages/cli/src/run.ts](../packages/cli/src/run.ts)                             | `runRun`: loads config and plan, wires the ports, starts or resumes the host, prints the report |
+| [packages/core/src/graph/](../packages/core/src/graph)                            | Plan schema (`spec.ts`), checking (`validate.ts`) and warnings (`lint.ts`)                      |
+| [packages/core/src/run/decide.ts](../packages/core/src/run/decide.ts)             | The reducer: every scheduling, retry, acceptance and cancellation decision                      |
+| [packages/core/src/run/ports.ts](../packages/core/src/run/ports.ts)               | The interfaces the host is given: journal, worker, gate, evidence, artifacts, verifier          |
+| [packages/host/src/host.ts](../packages/host/src/host.ts)                         | `RunHost`: decide, persist, then act; resume and reconcile                                      |
+| [packages/host/src/gate.ts](../packages/host/src/gate.ts)                         | `EvidenceGate`: accept or reject from recorded evidence                                         |
+| [packages/worker/src/session-worker.ts](../packages/worker/src/session-worker.ts) | `SessionWorker`: one attempt through a coding session, then checks and proposal                 |
+| [packages/worker/src/check-runner.ts](../packages/worker/src/check-runner.ts)     | Runs one check profile as a process: no shell, env allowlist, timeout, logs                     |
+| [packages/core/src/session.ts](../packages/core/src/session.ts)                   | `CodingSession`, the provider-neutral session interface                                         |
+| [packages/pi/src/opener.ts](../packages/pi/src/opener.ts)                         | Opens a closed Pi SDK session per attempt; `map-event.ts` translates its events                 |
+| [packages/pi/src/extension.ts](../packages/pi/src/extension.ts)                   | The `/graph` commands inside Pi                                                                 |
+| [packages/host/src/fakes.ts](../packages/host/src/fakes.ts)                       | `ScriptedWorker` and `ScriptedGate` for runs without a model                                    |
+| [packages/cli/src/trace.ts](../packages/cli/src/trace.ts), [site/](../site)       | Scripted scenarios and the trace viewer they feed                                               |
 
 ## How the host uses the reducer
 
-The reducer decides; the *host* acts. *Journal events* (defined in `core/src/run/events.ts`)
+The reducer decides; the _host_ acts. _Journal events_ (defined in `core/src/run/events.ts`)
 are versioned data formats. The host creates and timestamps them; they never come from model
 output. Commands (`core/src/run/commands.ts`) are requests for actions. The host is expected
 to work in this order [Architecture: The reducer protocol]:
@@ -383,17 +383,17 @@ so it is journaled as `lease_expired` and retried under a new fencing token; a r
 whose `attempt_dispatched` never reached the journal is dispatched again; an acceptance that
 was requested but never decided is asked for again (decision
 0008). A worker's result is only a proposal:
-only an `acceptance_decided` event, produced by the host's *acceptance gate*, can change a
+only an `acceptance_decided` event, produced by the host's _acceptance gate_, can change a
 result to `accepted`. [Architecture: The reducer protocol]
 
 ## State
 
-The event log (*journal*) is the source of truth and the run's state is derived from it. The
+The event log (_journal_) is the source of truth and the run's state is derived from it. The
 host's file journal is an interim store, one append-only JSON Lines file per run; the storage
 decision of work package AP-04 will replace it behind the same `JournalStore` port. State is
 plain data that can be written as JSON, so replaying events and comparing states give exact
 results. Two version
-numbers are kept separate: a *graph revision* is the history of a plan's content, and
+numbers are kept separate: a _graph revision_ is the history of a plan's content, and
 `schemaVersion` is the version of the data format. [Architecture: State]
 
 ## Where new code goes
@@ -402,12 +402,12 @@ numbers are kept separate: a *graph revision* is the history of a plan's content
   in `run/` if they concern carrying it out. Examples are scheduling, budgets, nested plans and
   repair loops. They extend the one existing reducer; there must not be a second state
   machine.
-- **Actions on the outside world** (*effects*), such as SQLite storage, worker processes,
+- **Actions on the outside world** (_effects_), such as SQLite storage, worker processes,
   worktrees, the command broker and the supervisor, go into packages that depend on `core`:
   `host` for the loop, the journal and the evidence, `worker` for running attempts and checks,
   new packages for the rest. Each such package is created together with its first real
   implementation, not in advance.
-- **Interfaces to those effects** (*ports*) are added to `core` in the same change as their
+- **Interfaces to those effects** (_ports_) are added to `core` in the same change as their
   first implementation, and shaped by what the reducer and that implementation actually need.
   `core/src/run/ports.ts` holds `JournalStore`, `WorkerPort`, `AcceptanceGate`, `EvidenceStore`
   `ArtifactStore` and `RunVerifier`; `host` implements the storage and gate ports, `worker`
@@ -420,8 +420,8 @@ numbers are kept separate: a *graph revision* is the history of a plan's content
 
 `npm run check` runs the build, Biome (formatting, lint and the package rules above) and the
 Markdown link checker. `npm test`, `npm run test:types` and `npm run sim` run the versioned
-unit/integration tests, their type check and the seeded reducer simulation. The `scripts/` folder holds the link checker and the *exact-source
-fingerprint* used to tie evidence to a precise version of the code. On GitHub, the
+unit/integration tests, their type check and the seeded reducer simulation. The `scripts/` folder holds the link checker and the _exact-source
+fingerprint_ used to tie evidence to a precise version of the code. On GitHub, the
 `checks` workflow runs automatically only for Dependabot-authored PRs, or by manual
 dispatch. It runs `npm ci --ignore-scripts`, `npm run check`, `npm run test:types`,
 `npm test`, `npm run sim`, and `npm run demo` on Linux/macOS and Node 22.19/26.9. The `pages` workflow regenerates `site/trace.json` from the
@@ -450,27 +450,27 @@ and cancellation waits for cleanup. See [0014](decisions/0014-recorded-execution
   Process isolation and supervisor-enforced deadlines remain unimplemented (decision 0013).
 - The reducer handles one flat plan. Nested plans, run-wide budgets and suspension are planned
   extensions of the same reducer, not existing features. [Architecture: What runs today, Where
-  new code goes]
+new code goes]
 - One review suffices and a reviewer's `fail` rejects the producer; review agreement and
   counterexamples as required checks are not implemented (decision 0010).
 
 ## Glossary
 
-| Term | Meaning here |
-| --- | --- |
-| Acceptance gate | The host's step that decides whether a proposed result is accepted. |
-| Command | An instruction the reducer hands to the host, such as "start this attempt". The reducer never carries it out. |
-| Deterministic | Always produces the same output for the same input; no model, no randomness. |
-| Effect | Anything that acts on the outside world: writing files, starting processes, calling a model. |
-| Exact-source fingerprint | A hash identifying the exact contents of the working tree, used to tie evidence to a precise code version. |
-| Fencing token | A number that increases with each new attempt; messages carrying an old number are rejected. |
-| Graph revision | A numbered version of a plan's content. Revisions are never edited, only superseded. |
-| Host | The non-AI program that drives the reducer, stores events and carries out commands. |
-| Journal, journal event | The ordered log of events for a run; one entry in it. |
-| Lease | A time-limited claim that an attempt owns a piece of work; `lease_expired` reports that it ran out. |
-| Port | An interface in `core` describing an effect, implemented by another package: the journal store, the worker port, the acceptance gate and the coding session. |
-| Pure, total | A pure function has no side effects; a total function returns an answer for every input. |
-| Reducer | `decide(state, event)`: returns the new state, commands, and possibly a rejection. |
-| Replay | Rebuilding state by running saved events through the reducer again. |
-| SDK | Software development kit: the library through which programs use Pi. |
-| Task graph | A plan: tasks and their dependencies, with no circular dependencies. |
+| Term                     | Meaning here                                                                                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Acceptance gate          | The host's step that decides whether a proposed result is accepted.                                                                                          |
+| Command                  | An instruction the reducer hands to the host, such as "start this attempt". The reducer never carries it out.                                                |
+| Deterministic            | Always produces the same output for the same input; no model, no randomness.                                                                                 |
+| Effect                   | Anything that acts on the outside world: writing files, starting processes, calling a model.                                                                 |
+| Exact-source fingerprint | A hash identifying the exact contents of the working tree, used to tie evidence to a precise code version.                                                   |
+| Fencing token            | A number that increases with each new attempt; messages carrying an old number are rejected.                                                                 |
+| Graph revision           | A numbered version of a plan's content. Revisions are never edited, only superseded.                                                                         |
+| Host                     | The non-AI program that drives the reducer, stores events and carries out commands.                                                                          |
+| Journal, journal event   | The ordered log of events for a run; one entry in it.                                                                                                        |
+| Lease                    | A time-limited claim that an attempt owns a piece of work; `lease_expired` reports that it ran out.                                                          |
+| Port                     | An interface in `core` describing an effect, implemented by another package: the journal store, the worker port, the acceptance gate and the coding session. |
+| Pure, total              | A pure function has no side effects; a total function returns an answer for every input.                                                                     |
+| Reducer                  | `decide(state, event)`: returns the new state, commands, and possibly a rejection.                                                                           |
+| Replay                   | Rebuilding state by running saved events through the reducer again.                                                                                          |
+| SDK                      | Software development kit: the library through which programs use Pi.                                                                                         |
+| Task graph               | A plan: tasks and their dependencies, with no circular dependencies.                                                                                         |

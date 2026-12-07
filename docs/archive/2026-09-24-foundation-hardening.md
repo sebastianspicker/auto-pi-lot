@@ -38,13 +38,13 @@ only with exact-source evidence.
 
 ### P1 — Repository gates (AP-27; implemented)
 
-| Step | Change | Files |
-| --- | --- | --- |
-| 1 | Formatter and linter: Biome, pinned, `npm run lint` | `biome.json`, `package.json` |
-| 2 | Import boundaries: a dependency-free scanner (dependency-cruiser 18.4 does not support TypeScript 7) — Pi SDK only in `pi-adapter`/`pi-extension`; `engine` imports only `contracts`; `contracts` imports only `zod` | `scripts/check-boundaries.ts`, `npm run boundaries` |
-| 3 | Work-package validator: AP/AT IDs unique; `dependsOn` and scenario refs resolve; AP DAG acyclic; every `implemented` task has ≥1 evidence record with a non-null commit | (since removed) |
-| 4 | Link checker for relative Markdown links (as run ad hoc in P0) | `scripts/check-links.ts`, `npm run links` |
-| 5 | `check` = `build → lint → boundaries → links` | `package.json` |
+| Step | Change                                                                                                                                                                                                               | Files                                               |
+| ---- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
+| 1    | Formatter and linter: Biome, pinned, `npm run lint`                                                                                                                                                                  | `biome.json`, `package.json`                        |
+| 2    | Import boundaries: a dependency-free scanner (dependency-cruiser 18.4 does not support TypeScript 7) — Pi SDK only in `pi-adapter`/`pi-extension`; `engine` imports only `contracts`; `contracts` imports only `zod` | `scripts/check-boundaries.ts`, `npm run boundaries` |
+| 3    | Work-package validator: AP/AT IDs unique; `dependsOn` and scenario refs resolve; AP DAG acyclic; every `implemented` task has ≥1 evidence record with a non-null commit                                              | (since removed)                                     |
+| 4    | Link checker for relative Markdown links (as run ad hoc in P0)                                                                                                                                                       | `scripts/check-links.ts`, `npm run links`           |
+| 5    | `check` = `build → lint → boundaries → links`                                                                                                                                                                        | `package.json`                                      |
 
 Done: all gates pass on the current tree; each gate demonstrably fails on a seeded violation.
 
@@ -127,13 +127,13 @@ scripted events for P4. No live calls; AP-09 still owns request admission.
 
 Applied as `planRevision: 2` on 2026-09-24, keeping existing IDs stable.
 
-| Change | Detail |
-| --- | --- |
+| Change    | Detail                                                                                                                                             |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Add AP-26 | "Pure reducer and deterministic simulation"; `dependsOn: [AP-01]`; owns `engine/src/{state,events,commands,transitions,replay}`, `engine/test/sim` |
-| Add AP-27 | "Repository gates"; `dependsOn: [AP-00]`; owns `scripts/`, `biome.json` |
-| AP-07 | Add `dependsOn: AP-26`; narrow to "storage-backed sequential fake-worker slice" |
-| AP-05 | Add `dependsOn: AP-26` so the journal persists the reducer's event vocabulary |
-| AP-25 | Leave CI qualification there; AP-27 covers only local/CI gates |
+| Add AP-27 | "Repository gates"; `dependsOn: [AP-00]`; owns `scripts/`, `biome.json`                                                                            |
+| AP-07     | Add `dependsOn: AP-26`; narrow to "storage-backed sequential fake-worker slice"                                                                    |
+| AP-05     | Add `dependsOn: AP-26` so the journal persists the reducer's event vocabulary                                                                      |
+| AP-25     | Leave CI qualification there; AP-27 covers only local/CI gates                                                                                     |
 
 ADRs in `docs/decisions/` (the location AP-04 already owns):
 `0001-engine-pure-reducer.md`, `0002-validation-issue-model.md`, `0003-port-location.md`.
@@ -172,4 +172,3 @@ implementer → diff read → `npm run check` → reviewer; Codex reviews before
 - Known limits: rejecting a producer does not invalidate dependents that consumed its
   provisional output (later work); session `settled: completed` covers every non-abort,
   non-error stop reason, including length truncation.
-

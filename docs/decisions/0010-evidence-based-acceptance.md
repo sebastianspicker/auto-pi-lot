@@ -50,7 +50,7 @@ with the evidence tied to the exact tree it was about.
    - a checker attempt is accepted when it stored a review of its candidate that judges every
      acceptance criterion of the candidate's producer (the worker refuses a report that skips
      one, after one repair prompt) with no `unclear` verdict; an `unclear` verdict rejects the
-     *checker's* attempt, so the reducer retries it with the review as `repairOf`, which is
+     _checker's_ attempt, so the reducer retries it with the review as `repairOf`, which is
      decision 0005's "fresh independent review";
    - a producer attempt is accepted when every required profile has a passing receipt for this
      attempt against the proposal's `resultRevision` and no review bound to this candidate has a

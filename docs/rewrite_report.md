@@ -7,13 +7,13 @@ uncommitted.
 
 ## Files
 
-| Source (original at `bf04bd0`) | Rewritten file | Words before → after |
-| --- | --- | --- |
-| `README.md` | [README.md](../README.md) | 783 → 1,624 |
-| `docs/architecture.md` | [architecture.md](architecture.md) | 921 → 1,850 |
-| `docs/design.md` | [design.md](design.md) | 4,468 → 7,221 |
-| `docs/roadmap.md` | [roadmap.md](roadmap.md) | 449 → 1,257 |
-| `docs/acceptance-matrix.md` | [acceptance-matrix.md](acceptance-matrix.md) | 2,345 → 3,655 |
+| Source (original at `bf04bd0`) | Rewritten file                               | Words before → after |
+| ------------------------------ | -------------------------------------------- | -------------------- |
+| `README.md`                    | [README.md](../README.md)                    | 783 → 1,624          |
+| `docs/architecture.md`         | [architecture.md](architecture.md)           | 921 → 1,850          |
+| `docs/design.md`               | [design.md](design.md)                       | 4,468 → 7,221        |
+| `docs/roadmap.md`              | [roadmap.md](roadmap.md)                     | 449 → 1,257          |
+| `docs/acceptance-matrix.md`    | [acceptance-matrix.md](acceptance-matrix.md) | 2,345 → 3,655        |
 
 Context only, not rewritten: task titles, statuses and status vocabulary from the former implementation ledger, `docs/decisions/0001-engine-pure-reducer.md`. Every source file was read in full; none was unreadable. No format conversion was needed (all Markdown).
 
@@ -26,13 +26,13 @@ orients progress against a machine-readable ledger; the acceptance matrix define
 will be verified. All five are written for insiders: dense with distributed-systems terms
 (fencing, idempotency, leases, WAL, compare-and-swap), work-package codes and code identifiers.
 
-| Document | Type | Core message | Strength of evidence |
-| --- | --- | --- | --- |
-| README | Project overview | Graph mode for Pi: models propose, deterministic code decides; only the core is built. | Status claims are factual and verifiable (tests, viewer). Benefits are design intent. |
-| Architecture | Current-state technical description | Three packages; a pure reducer decides, nothing acts yet; boundaries are linter-enforced. | Describes existing, tested code. |
-| Design | Target specification | Full behaviour of the finished system: contracts, state machines, budget lifecycle, storage, recovery, nesting. | Almost entirely unimplemented requirements; defaults are "suggested". |
-| Roadmap | Status overview | Milestones M0–M6; AP-00 done, AP-01/26/27 in progress with evidence needing re-review; start with AP-01. | Snapshot of plan revision 3; defers to the ledger. |
-| Acceptance matrix | Verification plan | 41 scenarios with triggers, observable assertions, evidence classes; none verified. | Explicitly "proposed"; no results. |
+| Document          | Type                                | Core message                                                                                                    | Strength of evidence                                                                  |
+| ----------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| README            | Project overview                    | Graph mode for Pi: models propose, deterministic code decides; only the core is built.                          | Status claims are factual and verifiable (tests, viewer). Benefits are design intent. |
+| Architecture      | Current-state technical description | Three packages; a pure reducer decides, nothing acts yet; boundaries are linter-enforced.                       | Describes existing, tested code.                                                      |
+| Design            | Target specification                | Full behaviour of the finished system: contracts, state machines, budget lifecycle, storage, recovery, nesting. | Almost entirely unimplemented requirements; defaults are "suggested".                 |
+| Roadmap           | Status overview                     | Milestones M0–M6; AP-00 done, AP-01/26/27 in progress with evidence needing re-review; start with AP-01.        | Snapshot of plan revision 3; defers to the ledger.                                    |
+| Acceptance matrix | Verification plan                   | 41 scenarios with triggers, observable assertions, evidence classes; none verified.                             | Explicitly "proposed"; no results.                                                    |
 
 **Key numbers and what they mean.** Node.js ≥ 22.19; 3 packages; 3 scripted trace scenarios;
 depth limit 2; suggested defaults of 4 active sessions, 24 lifetime tasks, 2 repair rounds, 2
@@ -48,12 +48,12 @@ qualified by enforced dimensions; mock providers cannot prove live behaviour.
 
 1. Design §5 says "The scaffold currently unlocks every edge only on `accepted`." Architecture
    and README say the current reducer supports both `result_ready` and `accepted`. The design
-   sentence is out of date. *Handled:* kept, and flagged in a note in design §5.
+   sentence is out of date. _Handled:_ kept, and flagged in a note in design §5.
 2. Design §13 says AP-01 to AP-25 "describe unimplemented work"; the roadmap and ledger list
    AP-01 as in progress. Compatible in the ledger's vocabulary (started ≠ implemented), but
-   confusing. *Handled:* explained in roadmap "Limitations" and a note in design §13.
+   confusing. _Handled:_ explained in roadmap "Limitations" and a note in design §13.
 3. Design §14's release conditions list AP-01–AP-15, AP-17–AP-23 and AP-25, but not AP-26 or
-   AP-27, which the roadmap places in M1. *Handled:* flagged in design "Limitations"; not
+   AP-27, which the roadmap places in M1. _Handled:_ flagged in design "Limitations"; not
    resolved.
 4. The README on this branch differs from `main` by one sentence (the viewer's "journal"
    replacing "timeline"), from the concurrent viewer redesign. The rewrite follows the branch.
@@ -68,20 +68,20 @@ knowledge; no funder or non-technical stakeholder is named.
 The user brief was empty; source documents were confirmed by the maintainer as the five core
 documents. The maintainer later asked for the originals to be replaced.
 
-| Field | Value | Origin |
-| --- | --- | --- |
-| Mode | per_document | Default |
-| Output location | Overwrite in place (originals preserved in Git at `bf04bd0`) | Provided by user (mid-task) |
-| Audience | Software engineers and engineering leads who use AI coding agents and evaluate or follow this project, but do not know its internals or distributed-systems vocabulary | Inferred (high): the docs are GitHub-facing and the project is pre-release, so evaluators outnumber implementers; the originals already serve core implementers, so rewriting for them would change little |
-| Runner-up audience | New contributors who will implement work packages | Inferred |
-| Prior knowledge | Git, TypeScript/Node.js, CI, what an AI coding agent is; not fencing, idempotency, leases, WAL, CAS or the AP/AT codes | Inferred (medium) |
-| Purpose | Understand what exists, what is promised and how it will be verified, well enough to decide whether to follow, adopt or contribute | Default, adapted |
-| Reading context | GitHub web view, desktop; the README also on the npm or GitHub landing page | Inferred (medium) |
-| Likely concerns | "Does it work yet?", "Is this hype?", "Is my code safe?", "What does it cost?", "How will they know it works?" | Inferred (medium) |
-| Format | Same genre and file per document; plain-language summary first, adapted content, limitations, glossary | Default |
-| Length | Full scope; no findings, requirements or scenarios dropped | Default |
-| Tone | Clear, neutral, precise; no marketing | Default, matched to sources |
-| Language | English (sources and user prompt) | Default |
+| Field              | Value                                                                                                                                                                  | Origin                                                                                                                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mode               | per_document                                                                                                                                                           | Default                                                                                                                                                                                                    |
+| Output location    | Overwrite in place (originals preserved in Git at `bf04bd0`)                                                                                                           | Provided by user (mid-task)                                                                                                                                                                                |
+| Audience           | Software engineers and engineering leads who use AI coding agents and evaluate or follow this project, but do not know its internals or distributed-systems vocabulary | Inferred (high): the docs are GitHub-facing and the project is pre-release, so evaluators outnumber implementers; the originals already serve core implementers, so rewriting for them would change little |
+| Runner-up audience | New contributors who will implement work packages                                                                                                                      | Inferred                                                                                                                                                                                                   |
+| Prior knowledge    | Git, TypeScript/Node.js, CI, what an AI coding agent is; not fencing, idempotency, leases, WAL, CAS or the AP/AT codes                                                 | Inferred (medium)                                                                                                                                                                                          |
+| Purpose            | Understand what exists, what is promised and how it will be verified, well enough to decide whether to follow, adopt or contribute                                     | Default, adapted                                                                                                                                                                                           |
+| Reading context    | GitHub web view, desktop; the README also on the npm or GitHub landing page                                                                                            | Inferred (medium)                                                                                                                                                                                          |
+| Likely concerns    | "Does it work yet?", "Is this hype?", "Is my code safe?", "What does it cost?", "How will they know it works?"                                                         | Inferred (medium)                                                                                                                                                                                          |
+| Format             | Same genre and file per document; plain-language summary first, adapted content, limitations, glossary                                                                 | Default                                                                                                                                                                                                    |
+| Length             | Full scope; no findings, requirements or scenarios dropped                                                                                                             | Default                                                                                                                                                                                                    |
+| Tone               | Clear, neutral, precise; no marketing                                                                                                                                  | Default, matched to sources                                                                                                                                                                                |
+| Language           | English (sources and user prompt)                                                                                                                                      | Default                                                                                                                                                                                                    |
 
 ## 3. Audience plan
 
@@ -105,22 +105,22 @@ AP-16/AP-24.) Is it sandboxed? (No; design §9.)
 
 **Jargon plan (used consistently across all five files).**
 
-| Source term | Plain term used, with the original kept where code depends on it |
-| --- | --- |
-| host / harness | *harness* = auto-pi-lot as a whole; *host* = the non-AI program that drives decisions and carries them out |
-| reducer, `decide` | "the decision function (the reducer)" |
-| journal / journal event | "event log" / "event", term kept and defined |
-| `result_ready` / `accepted` edge | "needs a result" / "needs an accepted result" (matches the trace viewer's legend) |
-| fencing token | "a number that goes up with every new attempt; old numbers are rejected" |
-| lease | "time-limited claim of ownership" |
-| idempotency key | "request key that makes repeating a request safe" |
-| root account / allowance | "root budget" |
-| reservation, dispatch intent, settled, uncertain, reconciled | kept, with the state machine also explained in words |
-| receipt | "saved record of an executed check" |
-| worktree | "separate Git working copy (not a sandbox)" |
-| DAG / cycle | "no circular dependencies" |
-| AP-xx / AT-xx | "work package" / "acceptance scenario", codes kept |
-| WAL, CAS, IPC, SDK, canary | defined in glossaries |
+| Source term                                                  | Plain term used, with the original kept where code depends on it                                           |
+| ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------- |
+| host / harness                                               | _harness_ = auto-pi-lot as a whole; _host_ = the non-AI program that drives decisions and carries them out |
+| reducer, `decide`                                            | "the decision function (the reducer)"                                                                      |
+| journal / journal event                                      | "event log" / "event", term kept and defined                                                               |
+| `result_ready` / `accepted` edge                             | "needs a result" / "needs an accepted result" (matches the trace viewer's legend)                          |
+| fencing token                                                | "a number that goes up with every new attempt; old numbers are rejected"                                   |
+| lease                                                        | "time-limited claim of ownership"                                                                          |
+| idempotency key                                              | "request key that makes repeating a request safe"                                                          |
+| root account / allowance                                     | "root budget"                                                                                              |
+| reservation, dispatch intent, settled, uncertain, reconciled | kept, with the state machine also explained in words                                                       |
+| receipt                                                      | "saved record of an executed check"                                                                        |
+| worktree                                                     | "separate Git working copy (not a sandbox)"                                                                |
+| DAG / cycle                                                  | "no circular dependencies"                                                                                 |
+| AP-xx / AT-xx                                                | "work package" / "acceptance scenario", codes kept                                                         |
+| WAL, CAS, IPC, SDK, canary                                   | defined in glossaries                                                                                      |
 
 **Deliberately left out.** Nothing substantive. Code identifiers, file paths, Biome rule names
 and contract names were kept (in code font) because contributors and coding agents rely on
@@ -186,14 +186,14 @@ rows present; design §1–§14 headings present).
 
 **Key assumptions.**
 
-- *Audience is evaluators, not implementers (high).* If contributors are the main readers, the
+- _Audience is evaluators, not implementers (high)._ If contributors are the main readers, the
   added explanations are overhead but nothing they need was removed: identifiers, paths, rule
   names and contract names are all still there.
-- *Replacing the originals is safe for coding agents (medium).* The former agent guidance told agents to read
+- _Replacing the originals is safe for coding agents (medium)._ The former agent guidance told agents to read
   `docs/architecture.md` and "the design section you touch". Those sections still exist with
   the same numbers and identifiers, but the prose is longer. If agents or the maintainer prefer
   the terse originals, restore them with `git checkout bf04bd0 -- README.md docs/`.
-- *Citations to the originals at `bf04bd0` stay meaningful (medium).* If that commit is
+- _Citations to the originals at `bf04bd0` stay meaningful (medium)._ If that commit is
   squashed or rebased away, the bracketed references lose their target; update the commit
   reference in each "About this page" note.
 
@@ -206,7 +206,7 @@ contribution" path.
 
 **Simplifications that lose nuance.**
 
-- "Needs a result" for `result_ready` hides that a *rejected* result does not satisfy it; the
+- "Needs a result" for `result_ready` hides that a _rejected_ result does not satisfy it; the
   trace viewer and reducer treat that case precisely.
 - "Fencing token" as "a number that goes up per attempt" omits that fencing also covers leases
   and settlement of costs (kept in AT-19 and design §10).

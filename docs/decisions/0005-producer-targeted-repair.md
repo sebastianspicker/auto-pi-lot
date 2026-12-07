@@ -23,8 +23,8 @@ its findings reach the producer. This record settles that path for one flat grap
 
 ## Decision
 
-1. **Verifying nodes.** A node with a `result_ready` edge from producer `P` is a *verifying
-   node* of `P`. Graph validation rejects a graph in which a verifying node of `P` is also
+1. **Verifying nodes.** A node with a `result_ready` edge from producer `P` is a _verifying
+   node_ of `P`. Graph validation rejects a graph in which a verifying node of `P` is also
    reachable from `P` through a path containing an `accepted` edge. That graph would deadlock:
    `P` waits for the verifying node, and the verifying node waits for `P`.
 2. **Candidate binding.** `attempt_dispatched` for an attempt of a verifying node records the
@@ -55,8 +55,8 @@ its findings reach the producer. This record settles that path for one flat grap
      `pending`;
    - nodes that depend on `P` itself through an `accepted` edge cannot have started, because `P`
      was never accepted.
-   Invalidated attempts are not counted against the consumer's own retry allowance. They still
-   count toward the run's lifetime attempts and, once it exists, the root budget.
+     Invalidated attempts are not counted against the consumer's own retry allowance. They still
+     count toward the run's lifetime attempts and, once it exists, the root budget.
 8. **Exhaustion.** A producer that runs out of attempts ends `exhausted` with failure category
    `check_failed` or `review_rejected`, taken from the rejecting receipt. Its dependents fail as
    they do today.
@@ -71,7 +71,7 @@ its findings reach the producer. This record settles that path for one flat grap
      verdict never counts toward either.
    - If the review node runs out of attempts without agreement, it ends `exhausted`. `P` is never
      accepted, and the run ends through the existing dependency-failure path.
-   A falsifier counterexample that the host cannot reproduce is handled like a model-only `fail`.
+     A falsifier counterexample that the host cannot reproduce is handled like a model-only `fail`.
 10. **Counterexamples become required checks.** A counterexample that rejected `P` is added to the
     checks required for every later attempt of `P` in this run. It is recorded with the rejecting
     receipt, not as a graph revision. The host may add required checks in this way but never

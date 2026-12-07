@@ -23,16 +23,16 @@ The implementation ledger remains local and is not a CI gate.
 
 Other useful commands:
 
-| Command | What it does |
-| --- | --- |
-| `npm run format` | Apply Biome formatting and safe fixes |
-| `npm test` | Run unit and integration tests (build first) |
-| `npm run clean` | Remove build output and TypeScript's incremental state. If you delete `dist/` by hand, run this before `npm run build`, or the build sees nothing to do and emits nothing |
-| `npm run test:types` | Type-check the tests |
-| `npm run sim` | Run the seeded reducer simulation over 2000 seeds |
-| `npm run demo` | Print the example graph, its topological order and its ready nodes |
-| `npm run fake-run` | Execute the example graph end to end through the host with stand-in workers, journaling to `.auto-pi-lot/` |
-| `npm run site` | Regenerate `site/trace.json` for the trace viewer |
+| Command              | What it does                                                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run format`     | Apply Biome formatting and safe fixes                                                                                                                                     |
+| `npm test`           | Run unit and integration tests (build first)                                                                                                                              |
+| `npm run clean`      | Remove build output and TypeScript's incremental state. If you delete `dist/` by hand, run this before `npm run build`, or the build sees nothing to do and emits nothing |
+| `npm run test:types` | Type-check the tests                                                                                                                                                      |
+| `npm run sim`        | Run the seeded reducer simulation over 2000 seeds                                                                                                                         |
+| `npm run demo`       | Print the example graph, its topological order and its ready nodes                                                                                                        |
+| `npm run fake-run`   | Execute the example graph end to end through the host with stand-in workers, journaling to `.auto-pi-lot/`                                                                |
+| `npm run site`       | Regenerate `site/trace.json` for the trace viewer                                                                                                                         |
 
 To view the trace viewer locally, run `npm run site`, then serve `site/` over HTTP (for
 example `npx serve site` or `python3 -m http.server -d site`) and open it in a browser.

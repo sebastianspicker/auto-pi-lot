@@ -13,26 +13,26 @@ for how this package fits the rest of the workspace and how that boundary is enf
 (`@auto-pi-lot/core`) for the domain, or from `@auto-pi-lot/core/session` for the session port
 alone; `packages/pi` may use only the latter.
 
-| Module | Owns |
-| --- | --- |
-| `wire.ts` | `SCHEMA_VERSION`/`SchemaVersionSchema`, `IdSchema`/`Id`, `IssueCode`, `ValidationIssue`, `parseDto` |
-| `canonical.ts` | `canonicalJson`/`digest`: one canonical JSON encoding and its SHA-256 identity |
-| `graph/spec.ts` | `Role`, `isWriterRole`, `isCheckerRole`, `NodeLimits`, `NodeSpec` (with `checks` and `instructions`), `DependencyCondition`, `EdgeSpec`, `GraphSpec` |
-| `graph/lint.ts` | `GraphWarning`, `lintGraph` |
-| `graph/validate.ts` | `ValidatedGraph`, `validateGraph`, `topologicalOrder`, `parseGraphSpec` |
-| `run/status.ts` | `ExecutionState`, `ResultDisposition`, `FailureCategory`, `NodeStatus`, `isDependencySatisfied` |
-| `run/evidence.ts` | `ResultProposal`, `CheckReceipt`, `ReviewReceipt`, `AcceptanceRecord`, the `EvidenceRecord` union by `kind`, `identifyEvidence` |
-| `run/execution.ts` | `ExecutionManifest`, `RunVerificationResult`, check profiles and model route schemas |
-| `run/checks.ts` | `CheckProfile`, `ProjectConfig` (the `auto-pi-lot.json` file), `ModelRoute`, `validateGraphChecks` |
-| `run/report.ts` | `WorkReport`, `ReviewReport` (what a worker's final message must contain), `extractJsonBlock` |
-| `run/events.ts` | `JournalEvent` discriminated union, `RunPolicy` (with `maxConcurrentWriters`, `writerSlotsOf`), `parseJournalEvent` |
-| `run/state.ts` | `RunState`, `NodeRunState`, `AttemptState`, `initialState`, `freshNodeState`, `isTerminalStatus` |
-| `run/commands.ts` | `Command` (`dispatch`, `evaluate_acceptance`, `cancel_attempt`, `verify_run`, `cancel_verification`, `complete_run`) |
-| `run/readiness.ts` | `getReadyNodes` |
-| `run/decide.ts` | `decide`: the pure run reducer |
-| `run/replay.ts` | `replay` |
-| `run/ports.ts` | `JournalStore`, `WorkerPort`, `AcceptanceGate`, `EvidenceStore`, `ArtifactStore`, `RunVerifier` and their request and outcome types: the interfaces the host needs, implemented outside `core` |
-| `session.ts` | `SessionEvent`, `CodingSession` (also the `./session` subpath) |
+| Module              | Owns                                                                                                                                                                                           |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wire.ts`           | `SCHEMA_VERSION`/`SchemaVersionSchema`, `IdSchema`/`Id`, `IssueCode`, `ValidationIssue`, `parseDto`                                                                                            |
+| `canonical.ts`      | `canonicalJson`/`digest`: one canonical JSON encoding and its SHA-256 identity                                                                                                                 |
+| `graph/spec.ts`     | `Role`, `isWriterRole`, `isCheckerRole`, `NodeLimits`, `NodeSpec` (with `checks` and `instructions`), `DependencyCondition`, `EdgeSpec`, `GraphSpec`                                           |
+| `graph/lint.ts`     | `GraphWarning`, `lintGraph`                                                                                                                                                                    |
+| `graph/validate.ts` | `ValidatedGraph`, `validateGraph`, `topologicalOrder`, `parseGraphSpec`                                                                                                                        |
+| `run/status.ts`     | `ExecutionState`, `ResultDisposition`, `FailureCategory`, `NodeStatus`, `isDependencySatisfied`                                                                                                |
+| `run/evidence.ts`   | `ResultProposal`, `CheckReceipt`, `ReviewReceipt`, `AcceptanceRecord`, the `EvidenceRecord` union by `kind`, `identifyEvidence`                                                                |
+| `run/execution.ts`  | `ExecutionManifest`, `RunVerificationResult`, check profiles and model route schemas                                                                                                           |
+| `run/checks.ts`     | `CheckProfile`, `ProjectConfig` (the `auto-pi-lot.json` file), `ModelRoute`, `validateGraphChecks`                                                                                             |
+| `run/report.ts`     | `WorkReport`, `ReviewReport` (what a worker's final message must contain), `extractJsonBlock`                                                                                                  |
+| `run/events.ts`     | `JournalEvent` discriminated union, `RunPolicy` (with `maxConcurrentWriters`, `writerSlotsOf`), `parseJournalEvent`                                                                            |
+| `run/state.ts`      | `RunState`, `NodeRunState`, `AttemptState`, `initialState`, `freshNodeState`, `isTerminalStatus`                                                                                               |
+| `run/commands.ts`   | `Command` (`dispatch`, `evaluate_acceptance`, `cancel_attempt`, `verify_run`, `cancel_verification`, `complete_run`)                                                                           |
+| `run/readiness.ts`  | `getReadyNodes`                                                                                                                                                                                |
+| `run/decide.ts`     | `decide`: the pure run reducer                                                                                                                                                                 |
+| `run/replay.ts`     | `replay`                                                                                                                                                                                       |
+| `run/ports.ts`      | `JournalStore`, `WorkerPort`, `AcceptanceGate`, `EvidenceStore`, `ArtifactStore`, `RunVerifier` and their request and outcome types: the interfaces the host needs, implemented outside `core` |
+| `session.ts`        | `SessionEvent`, `CodingSession` (also the `./session` subpath)                                                                                                                                 |
 
 ## Wire identity
 
@@ -91,7 +91,7 @@ are rejected); `validateGraphChecks` reports a node whose `checks` name no confi
 `run/report.ts` holds what a worker's final message must contain: `WorkReportSchema`
 (`summary`, `claims`, `limitations`) for producing roles and `ReviewReportSchema` (one
 `verdict` per acceptance criterion with its `evidence`, plus `limitations`) for checking roles,
-and `extractJsonBlock`, which takes the last fenced ```` ```json ```` block of a message. Both
+and `extractJsonBlock`, which takes the last fenced ` ```json ` block of a message. Both
 are bounded and neither can carry an acceptance.
 
 ## Validation
@@ -192,16 +192,16 @@ on `type`, `JournalEventSchema`, with a strict schema per event and `parseJourna
 `schemaVersion`, a globally unique `eventId`, the owning `runId`, and `at` (an `iso.datetime`
 the host stamps, never model output).
 
-| Event | Carries | Meaning |
-| --- | --- | --- |
-| `run_started` | `graph`, `policy` (`RunPolicy`: `maxConcurrent`, `maxAttemptsPerNode`, optional `maxConcurrentWriters`) | The host admitted a run for this graph under this policy |
-| `attempt_dispatched` | `nodeId`, `attemptId`, `fencingToken` | The persisted dispatch intent, recorded before the worker launch effect runs |
-| `result_proposed` | `attemptId`, `fencingToken`, `proposalDigest` | A worker's own claim about its output; cannot self-accept |
-| `acceptance_decided` | `nodeId`, `attemptId`, `decision`, `receiptIds` | The host's own acceptance gate outcome (an input to the reducer, not something it computes) |
-| `attempt_failed` | `attemptId`, `fencingToken`, `category` (`FailureCategory`) | The attempt ended without a result |
-| `lease_expired` | `attemptId`, `fencingToken` | The host declared the attempt's lease lost |
-| `cancel_requested` | `reason` | Operator- or host-initiated cancellation of the run |
-| `attempt_stopped` | `attemptId` | A worker confirmed it stopped after `cancel_attempt` (cancellation or invalidation) |
+| Event                | Carries                                                                                                 | Meaning                                                                                     |
+| -------------------- | ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `run_started`        | `graph`, `policy` (`RunPolicy`: `maxConcurrent`, `maxAttemptsPerNode`, optional `maxConcurrentWriters`) | The host admitted a run for this graph under this policy                                    |
+| `attempt_dispatched` | `nodeId`, `attemptId`, `fencingToken`                                                                   | The persisted dispatch intent, recorded before the worker launch effect runs                |
+| `result_proposed`    | `attemptId`, `fencingToken`, `proposalDigest`                                                           | A worker's own claim about its output; cannot self-accept                                   |
+| `acceptance_decided` | `nodeId`, `attemptId`, `decision`, `receiptIds`                                                         | The host's own acceptance gate outcome (an input to the reducer, not something it computes) |
+| `attempt_failed`     | `attemptId`, `fencingToken`, `category` (`FailureCategory`)                                             | The attempt ended without a result                                                          |
+| `lease_expired`      | `attemptId`, `fencingToken`                                                                             | The host declared the attempt's lease lost                                                  |
+| `cancel_requested`   | `reason`                                                                                                | Operator- or host-initiated cancellation of the run                                         |
+| `attempt_stopped`    | `attemptId`                                                                                             | A worker confirmed it stopped after `cancel_attempt` (cancellation or invalidation)         |
 
 Fencing tokens are checked against the exact attempt they were issued to: an event whose
 token does not match its attempt's stored token is rejected, never silently accepted. The

@@ -4,11 +4,11 @@ Everything that touches the Pi SDK, pinned to `@earendil-works/pi-coding-agent@1
 No other workspace may import the SDK, and this package may import only the provider-neutral
 session port from core (`@auto-pi-lot/core/session`), never the run reducer. Biome enforces both.
 
-| Module | Entry point | Responsibility |
-| --- | --- | --- |
-| `src/session.ts` | `@auto-pi-lot/pi` | `openPiSession`: wraps an injected `createAgentSession` factory as a core `CodingSession` |
-| `src/opener.ts` | `@auto-pi-lot/pi` | `createPiSessionOpener`: pins the model route and opens one closed session per worker request |
-| `src/map-event.ts` | internal | `createPiEventMapper`: total mapping from SDK events to core `SessionEvent`s, stateful only for the end of a prompt |
+| Module             | Entry point                                  | Responsibility                                                                                                                         |
+| ------------------ | -------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/session.ts`   | `@auto-pi-lot/pi`                            | `openPiSession`: wraps an injected `createAgentSession` factory as a core `CodingSession`                                              |
+| `src/opener.ts`    | `@auto-pi-lot/pi`                            | `createPiSessionOpener`: pins the model route and opens one closed session per worker request                                          |
+| `src/map-event.ts` | internal                                     | `createPiEventMapper`: total mapping from SDK events to core `SessionEvent`s, stateful only for the end of a prompt                    |
 | `src/extension.ts` | `@auto-pi-lot/pi/extension`, `pi.extensions` | Pi extension: registers `/graph`, which starts, follows, cancels and inspects runs by driving the command-line tool as a child process |
 
 ## Session opener
@@ -74,14 +74,14 @@ then either point Pi at the package directory (its `package.json` `pi.extensions
 pi --extension <repo>/packages/pi/dist/extension.js
 ```
 
-| Command | Effect |
-| --- | --- |
-| `/graph run <plan file> [--run-id <id>]` | Starts `run --worker pi --graph <plan>` in the background. It spends model credit and edits the checkout. Stderr progress shows in a widget (last 8 lines) and a status entry; on exit a one-line summary is shown |
-| `/graph resume <runId>` | Starts `run --worker pi --resume <runId>` the same way |
-| `/graph cancel` | Sends SIGINT to the active run once, which the CLI treats as a graceful cancel; quitting Pi sends nothing more, because a second SIGINT would force the CLI to exit and keep its locks. A second `/graph cancel` while the run is still active sends one SIGTERM (never SIGKILL, which would orphan check processes), so a run stuck in its abort does not block later runs |
-| `/graph status` | Runs `status` and lists `runId: status`, plus whether this Pi session has a run active. `status` and `inspect` stop their child with SIGTERM and report an error after 30 s |
-| `/graph inspect <runId>` | Runs `inspect` and shows the status, each node's disposition, the session directory and the final verification outcome |
-| `/graph` or `/graph help` | Shows the usage |
+| Command                                  | Effect                                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/graph run <plan file> [--run-id <id>]` | Starts `run --worker pi --graph <plan>` in the background. It spends model credit and edits the checkout. Stderr progress shows in a widget (last 8 lines) and a status entry; on exit a one-line summary is shown                                                                                                                                                          |
+| `/graph resume <runId>`                  | Starts `run --worker pi --resume <runId>` the same way                                                                                                                                                                                                                                                                                                                      |
+| `/graph cancel`                          | Sends SIGINT to the active run once, which the CLI treats as a graceful cancel; quitting Pi sends nothing more, because a second SIGINT would force the CLI to exit and keep its locks. A second `/graph cancel` while the run is still active sends one SIGTERM (never SIGKILL, which would orphan check processes), so a run stuck in its abort does not block later runs |
+| `/graph status`                          | Runs `status` and lists `runId: status`, plus whether this Pi session has a run active. `status` and `inspect` stop their child with SIGTERM and report an error after 30 s                                                                                                                                                                                                 |
+| `/graph inspect <runId>`                 | Runs `inspect` and shows the status, each node's disposition, the session directory and the final verification outcome                                                                                                                                                                                                                                                      |
+| `/graph` or `/graph help`                | Shows the usage                                                                                                                                                                                                                                                                                                                                                             |
 
 Only one run is active per extension instance; a second `run` or `resume` is refused. Plan
 paths and run IDs may not contain spaces, control characters or start with `-`. An active run

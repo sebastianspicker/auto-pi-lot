@@ -14,7 +14,7 @@ one directory at once would produce evidence about a tree neither of them owns.
 
 1. **One workspace per run.** The `run` command executes every attempt of a run in one directory
    (`--workspace`, default the current directory). There are no worktrees, no baseline capture
-   and no merge step: the workspace *is* the operator's checkout, and the result is whatever the
+   and no merge step: the workspace _is_ the operator's checkout, and the result is whatever the
    writers left there, plus the evidence.
 2. **Writer slots in the policy.** `RunPolicy` gains optional `maxConcurrentWriters`. The reducer's
    dispatch loop reserves an attempt for a writer-role node (`implementer`, `integrator`,

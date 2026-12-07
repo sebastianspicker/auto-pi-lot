@@ -57,14 +57,14 @@ are immutable. Changing an input invalidates downstream acceptance evidence.
 
 ## Roles
 
-| Role | Purpose | Default authority to implement |
-| --- | --- | --- |
-| Planner | Decompose a scoped objective | Read and propose plans |
-| Explorer | Answer bounded questions | Read/search |
-| Implementer | Produce a candidate patch | Write assigned workspace |
-| Verifier | Execute checks and collect evidence | Controlled test execution |
-| Reviewer | Inspect correctness and omissions | Read code and evidence |
-| Integrator | Combine accepted candidates | Write integration workspace |
+| Role        | Purpose                             | Default authority to implement |
+| ----------- | ----------------------------------- | ------------------------------ |
+| Planner     | Decompose a scoped objective        | Read and propose plans         |
+| Explorer    | Answer bounded questions            | Read/search                    |
+| Implementer | Produce a candidate patch           | Write assigned workspace       |
+| Verifier    | Execute checks and collect evidence | Controlled test execution      |
+| Reviewer    | Inspect correctness and omissions   | Read code and evidence         |
+| Integrator  | Combine accepted candidates         | Write integration workspace    |
 
 These are task configurations, not permanent agent processes. A parent node may
 coordinate a child graph, but scheduling, accounting, and recovery remain ordinary code.
