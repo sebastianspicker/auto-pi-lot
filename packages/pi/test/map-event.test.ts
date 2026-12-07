@@ -180,7 +180,7 @@ function agentEnd(
   return { type: "agent_end", messages: [assistantMessage(overrides)], willRetry };
 }
 
-const settledEvent: AgentSessionEvent = { type: "agent_settled" };
+const settledEvent: AgentSessionEvent = { type: "agent_settled", aborted: false };
 
 /** Feeds events to one mapper and returns everything it emitted, validated against the schema. */
 function run(events: AgentSessionEvent[]) {

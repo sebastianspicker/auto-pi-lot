@@ -15,8 +15,12 @@ const { Minimatch, minimatch } = sdkRequire("minimatch") as {
 
 test("the SDK-resolved matcher bounds optimization expansion without breaking ordinary patterns", () => {
   const pattern = `${Array(8).fill("**/../x").join("/")}/file.js`;
-  const matcher = new Minimatch(pattern, { dot: true, optimizationLevel: 2, braceExpandMax: 8 });
-  assert.ok(matcher.set.length <= 8, "generated alternatives must respect the configured expansion cap");
+  // minimatch >= 11.0.7 refuses an over-cap expansion with a RangeError instead of truncating it.
+  assert.throws(
+    () => new Minimatch(pattern, { dot: true, optimizationLevel: 2, braceExpandMax: 8 }),
+    RangeError,
+    "generated alternatives must respect the configured expansion cap",
+  );
   assert.equal(minimatch("nested/file.js", "**/*.js"), true);
   assert.equal(minimatch("nested/file.txt", "**/*.js"), false);
   assert.equal(minimatch("skills/review/SKILL.md", "skills/*/SKILL.md"), true);

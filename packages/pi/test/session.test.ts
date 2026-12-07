@@ -93,7 +93,7 @@ test("a throwing listener neither blocks remaining events nor other subscribers"
     codingSession.subscribe((event) => second.push(event));
 
     fake.emit({ type: "agent_end", messages: [], willRetry: false });
-    fake.emit({ type: "agent_settled" });
+    fake.emit({ type: "agent_settled", aborted: false });
     fake.emit({ type: "tool_execution_start", toolCallId: "call-1", toolName: "read", args: {} });
 
     const expected = [
