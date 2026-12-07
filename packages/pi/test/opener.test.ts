@@ -148,6 +148,7 @@ test("with shellEnv the bash tool is replaced by one that runs commands under th
   try {
     const result = await bash.execute(
       "call-1",
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: this is a shell expansion, not a template.
       { command: 'printf %s "${APL_PLANTED_SECRET-absent}"' },
       undefined,
       undefined,

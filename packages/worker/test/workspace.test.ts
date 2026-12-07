@@ -285,6 +285,7 @@ test("a changed file with the same size is re-hashed", async () => {
 test("an entry hashed less than 2 s after the file's ctime or mtime is read again", async () => {
   const racy = await cacheFixture();
   const stat = await lstat(path.join(racy.root, "a.txt"), { bigint: true });
+  // biome-ignore lint/complexity/useMathMinMax: Math.max does not accept bigint.
   const newest = stat.mtimeNs > stat.ctimeNs ? stat.mtimeNs : stat.ctimeNs;
   await fingerprintWorkspace(racy.root, racy.deps(newest + 1_000_000_000n));
   racy.reads.length = 0;
