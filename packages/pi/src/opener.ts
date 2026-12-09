@@ -13,7 +13,7 @@ import {
 import { openPiSession, type PiSessionFactory } from "./session.js";
 
 /** What a worker asks for when it opens a session for one attempt. Structurally the worker's `SessionOpenRequest`. */
-export interface PiSessionRequest {
+interface PiSessionRequest {
   readonly role: string;
   /** Pi built-in tool names the attempt may use; nothing else is registered. */
   readonly tools: readonly string[];
@@ -26,9 +26,9 @@ export interface PiSessionRequest {
   readonly attemptId?: string;
 }
 
-export type PiThinkingLevel = "off" | "low" | "medium" | "high";
+type PiThinkingLevel = "off" | "low" | "medium" | "high";
 
-export interface PiOpenerOptions {
+interface PiOpenerOptions {
   /** Exact route: provider and model id as Pi's registry names them. Default: the first model with credentials. */
   readonly model?: { readonly provider: string; readonly id: string };
   readonly thinkingLevel?: PiThinkingLevel;
@@ -58,7 +58,7 @@ export interface ModelRuntimeLike {
   getAvailable: ModelRuntime["getAvailable"];
 }
 
-export interface PiSessionOpener {
+interface PiSessionOpener {
   (request: PiSessionRequest): Promise<CodingSession>;
   /** The route every session opened by this opener uses. */
   readonly route: { readonly provider: string; readonly id: string };

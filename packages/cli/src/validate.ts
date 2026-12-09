@@ -14,7 +14,7 @@ import { parseFlags } from "./args.js";
 
 export const VALIDATE_USAGE = "Usage: auto-pi-lot validate <graph.json> [--strict]";
 
-export interface ValidateOptions {
+interface ValidateOptions {
   readonly file: string;
   readonly strict: boolean;
 }
@@ -30,7 +30,7 @@ export function parseValidateArgs(
 }
 
 /** Largest graph file `validate` and `run --graph` read; a graph is small data, not an artifact. */
-export const MAX_GRAPH_FILE_BYTES = 1_048_576;
+const MAX_GRAPH_FILE_BYTES = 1_048_576;
 
 /**
  * Reads a JSON file into `unknown`; the caller validates it with the core schemas. Only a regular

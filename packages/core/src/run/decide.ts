@@ -19,7 +19,7 @@ import { getReadyNodes } from "./readiness.js";
 import { type AttemptState, freshNodeState, isTerminalStatus, type NodeRunState, type RunState } from "./state.js";
 import type { FailureCategory, NodeStatus } from "./status.js";
 
-export type RejectionCode =
+type RejectionCode =
   | "duplicate_event"
   | "wrong_run"
   | "not_started"

@@ -13,10 +13,10 @@ const WALK_SKIPPED_DIRECTORIES: ReadonlySet<string> = new Set([".git", "node_mod
 
 export type FileKind = "file" | "symlink" | "missing" | "other";
 
-export type ExecFileLike = (file: string, args: readonly string[]) => Promise<{ readonly stdout: string }>;
+type ExecFileLike = (file: string, args: readonly string[]) => Promise<{ readonly stdout: string }>;
 
 /** What the cache compares: nanosecond `lstat` fields of a regular file. */
-export interface CacheStat {
+interface CacheStat {
   readonly dev: bigint;
   readonly ino: bigint;
   readonly size: bigint;
@@ -31,7 +31,7 @@ interface CacheEntry extends CacheStat {
 }
 
 /** Opaque per-file content-hash cache for `fingerprintWorkspace`; create one with `createFingerprintCache`. */
-export interface FingerprintCache {
+interface FingerprintCache {
   readonly entries: Map<string, CacheEntry>;
 }
 

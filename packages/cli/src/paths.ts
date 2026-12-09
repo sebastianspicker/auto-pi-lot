@@ -4,7 +4,7 @@ import { encodeRunId } from "@auto-pi-lot/host";
 import { RUNTIME_STATE_DIR } from "@auto-pi-lot/worker";
 
 /** Where the CLI keeps runtime state and reads its configuration, relative to one workspace. */
-export interface RuntimePaths {
+interface RuntimePaths {
   readonly journal: string;
   readonly evidence: string;
   readonly artifacts: string;

@@ -11,13 +11,13 @@ import { attemptNodes, summarizeAttempts, summarizeEvent, summarizeNodes } from 
 
 export const INSPECT_USAGE = "Usage: auto-pi-lot inspect <runId> [--workspace <dir>] [--journal <dir>]";
 
-export interface InspectOptions {
+interface InspectOptions {
   readonly runId: string;
   readonly workspace: string | null;
   readonly journalDir: string | null;
 }
 
-export function parseInspectArgs(
+function parseInspectArgs(
   args: readonly string[],
 ): { ok: true; options: InspectOptions } | { ok: false; error: string } {
   const parsed = parseFlags(args, { values: ["--workspace", "--journal"], switches: [], positionals: 1 });

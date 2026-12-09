@@ -92,8 +92,8 @@ The file store is interim until the AP-04 storage decision.
 
 ## Evidence stores
 
-- `MemoryEvidenceStore` and `MemoryArtifactStore` keep records in process memory (deep-copied in
-  and out), for tests and demos.
+- `MemoryEvidenceStore` keeps records in process memory (deep-copied in and out), for tests and
+  demos.
 - `FileEvidenceStore(directory)` writes one JSON file per record,
   `<directory>/run-<encoded runId>/<kind>-<hex>.json`, where `<hex>` is the hex part of the
   record id (`sha256:<hex>`) and the run id uses the same encoding as the journal. `put` validates

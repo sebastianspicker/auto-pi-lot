@@ -13,7 +13,7 @@ import {
   type ReviewReceipt,
 } from "@auto-pi-lot/core";
 
-export interface EvidenceGateOptions {
+interface EvidenceGateOptions {
   readonly evidence: EvidenceStore;
   readonly clock?: () => Date;
   /** Progress for the operator: why an attempt was rejected. The same reasons are in the acceptance record. */

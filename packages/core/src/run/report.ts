@@ -21,7 +21,6 @@ export const WorkReportSchema = z.strictObject({
   claims: z.array(shortText).max(32),
   limitations: z.array(shortText).max(32),
 });
-export type WorkReport = z.infer<typeof WorkReportSchema>;
 
 /** A checker's (verifier, falsifier, reviewer) verdict per acceptance criterion of the producer. */
 export const ReviewReportSchema = z.strictObject({
@@ -37,7 +36,6 @@ export const ReviewReportSchema = z.strictObject({
     .max(MAX_REVIEW_VERDICTS),
   limitations: z.array(shortText).max(32),
 });
-export type ReviewReport = z.infer<typeof ReviewReportSchema>;
 
 /**
  * The producer's acceptance criteria that `review` has no verdict for (exact text after

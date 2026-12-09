@@ -16,8 +16,6 @@ import { isMissing, NOFOLLOW, openRegular, syncDirectory } from "../fs.js";
 import { encodeRunId } from "../paths.js";
 import { artifactId, MAX_ARTIFACT_BYTES, validateEvidence } from "./memory.js";
 
-export { MAX_ARTIFACT_BYTES };
-
 /** An evidence file that is unreadable, invalid, or whose id is not the digest of its content. */
 export class EvidenceCorruptError extends Error {
   readonly path: string;

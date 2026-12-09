@@ -16,14 +16,14 @@ export const RoleSchema = z.enum([
 export type Role = z.infer<typeof RoleSchema>;
 
 /** Roles whose attempts may change the workspace; they compete for the run's writer slots. */
-export const WRITER_ROLES: readonly Role[] = ["implementer", "integrator"];
+const WRITER_ROLES: readonly Role[] = ["implementer", "integrator"];
 
 export function isWriterRole(role: Role): boolean {
   return WRITER_ROLES.includes(role);
 }
 
 /** Roles whose result is itself a review receipt about a consumed producer's result. */
-export const CHECKER_ROLES: readonly Role[] = ["verifier", "falsifier", "reviewer"];
+const CHECKER_ROLES: readonly Role[] = ["verifier", "falsifier", "reviewer"];
 
 export function isCheckerRole(role: Role): boolean {
   return CHECKER_ROLES.includes(role);
@@ -39,9 +39,8 @@ export const NodeLimitsSchema = z.strictObject({
   timeoutMs: positiveInteger.max(MAX_ATTEMPT_TIMEOUT_MS).optional(),
   maxChildGraphs: z.number().int().nonnegative().optional(),
 });
-export type NodeLimits = z.infer<typeof NodeLimitsSchema>;
 
-export const NodeSpecSchema = z.strictObject({
+const NodeSpecSchema = z.strictObject({
   id: IdSchema,
   role: RoleSchema,
   objective: z.string().trim().min(1),
@@ -59,16 +58,15 @@ export const NodeSpecSchema = z.strictObject({
 export type NodeSpec = z.infer<typeof NodeSpecSchema>;
 
 /** A verifier may consume provisional output; a trusting consumer requires acceptance. */
-export const DependencyConditionSchema = z.enum(["result_ready", "accepted"]);
+const DependencyConditionSchema = z.enum(["result_ready", "accepted"]);
 export type DependencyCondition = z.infer<typeof DependencyConditionSchema>;
 
 /** A dependency edge always declares whether the consumer trusts or merely observes. */
-export const EdgeSpecSchema = z.strictObject({
+const EdgeSpecSchema = z.strictObject({
   from: IdSchema,
   to: IdSchema,
   condition: DependencyConditionSchema,
 });
-export type EdgeSpec = z.infer<typeof EdgeSpecSchema>;
 
 export const GraphSpecSchema = z.strictObject({
   schemaVersion: SchemaVersionSchema,

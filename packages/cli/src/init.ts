@@ -18,14 +18,12 @@ import { readJsonFile } from "./validate.js";
 
 export const INIT_USAGE = "Usage: auto-pi-lot init [--workspace <dir>] [--force]";
 
-export interface InitOptions {
+interface InitOptions {
   readonly workspace: string | null;
   readonly force: boolean;
 }
 
-export function parseInitArgs(
-  args: readonly string[],
-): { ok: true; options: InitOptions } | { ok: false; error: string } {
+function parseInitArgs(args: readonly string[]): { ok: true; options: InitOptions } | { ok: false; error: string } {
   const parsed = parseFlags(args, { values: ["--workspace"], switches: ["--force"] });
   if (!parsed.ok) return parsed;
   return {

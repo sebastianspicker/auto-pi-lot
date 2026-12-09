@@ -5,7 +5,7 @@ import { createPiEventMapper } from "./map-event.js";
 
 export type { CodingSession, SessionEvent } from "@auto-pi-lot/core/session";
 
-export type PiSessionOptions = Parameters<typeof createAgentSession>[0];
+type PiSessionOptions = Parameters<typeof createAgentSession>[0];
 export type PiSessionFactory = typeof createAgentSession;
 
 /**

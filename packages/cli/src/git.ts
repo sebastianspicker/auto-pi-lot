@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 
 import { buildCheckEnv } from "@auto-pi-lot/worker";
 
-export interface GitResult {
+interface GitResult {
   readonly ok: boolean;
   readonly stdout: string;
   readonly stderr: string;

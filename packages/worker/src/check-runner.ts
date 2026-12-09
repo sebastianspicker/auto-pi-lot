@@ -40,7 +40,7 @@ export const CHECK_ENV_ALLOWLIST: readonly string[] = [
 
 const FIXED_CHECK_ENV: Readonly<Record<string, string>> = { CI: "1", NO_COLOR: "1", FORCE_COLOR: "0" };
 
-export const DEFAULT_MAX_LOG_BYTES = 262_144;
+const DEFAULT_MAX_LOG_BYTES = 262_144;
 
 /** How long after an exit or a kill the runner waits for the output streams to close. */
 const CLOSE_GRACE_MS = 1000;

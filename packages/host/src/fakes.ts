@@ -69,7 +69,7 @@ export class ScriptedWorker implements WorkerPort {
   }
 }
 
-export interface ScriptedGateOptions {
+interface ScriptedGateOptions {
   /** Answers a request; `undefined` falls back to accepting with a receipt of the attempt. */
   readonly verdicts?: (request: AcceptanceRequest) => AcceptanceVerdict | undefined;
   /** `immediate` answers at once; `manual` holds the answer until `release`. */

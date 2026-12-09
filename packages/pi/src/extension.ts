@@ -40,9 +40,9 @@ export interface GraphSpawnOptions {
   readonly env: NodeJS.ProcessEnv;
 }
 
-export type GraphSpawn = (command: string, args: readonly string[], options: GraphSpawnOptions) => GraphChild;
+type GraphSpawn = (command: string, args: readonly string[], options: GraphSpawnOptions) => GraphChild;
 
-export interface GraphCommandDeps {
+interface GraphCommandDeps {
   /** Starts a child process. Defaults to `node:child_process` `spawn` without a shell. */
   readonly spawn?: GraphSpawn;
   /** Returns the path of the CLI entry point. Defaults to `AUTO_PI_LOT_CLI`, else the sibling package build. */
@@ -52,7 +52,7 @@ export interface GraphCommandDeps {
   readonly readTimeoutMs?: number;
 }
 
-export interface GraphCommand {
+interface GraphCommand {
   handler(args: string, ctx: ExtensionCommandContext): Promise<void>;
   /** Sends SIGINT to the active run, if any. */
   shutdown(): void;

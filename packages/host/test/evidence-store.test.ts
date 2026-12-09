@@ -19,7 +19,6 @@ import {
   FileArtifactStore,
   FileEvidenceStore,
   MAX_ARTIFACT_BYTES,
-  MemoryArtifactStore,
   MemoryEvidenceStore,
 } from "../src/index.js";
 
@@ -195,7 +194,7 @@ test("FileEvidenceStore throws EvidenceCorruptError for a damaged file", async (
   });
 });
 
-async function exerciseArtifactStore(store: MemoryArtifactStore | FileArtifactStore): Promise<void> {
+async function exerciseArtifactStore(store: FileArtifactStore): Promise<void> {
   const bytes = new TextEncoder().encode("log output");
   const id = await store.put(bytes);
   assert.match(id, /^sha256:[0-9a-f]{64}$/);
@@ -204,10 +203,6 @@ async function exerciseArtifactStore(store: MemoryArtifactStore | FileArtifactSt
   assert.equal(await store.get(`sha256:${"1".repeat(64)}`), null);
   await assert.rejects(store.put(new Uint8Array(MAX_ARTIFACT_BYTES + 1)));
 }
-
-test("MemoryArtifactStore round trips and bounds size", async () => {
-  await exerciseArtifactStore(new MemoryArtifactStore());
-});
 
 test("FileArtifactStore round trips and bounds size", async () => {
   await withTempDir(async (directory) => {

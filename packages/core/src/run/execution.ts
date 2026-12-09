@@ -4,7 +4,7 @@ import { IdSchema } from "../wire.js";
 const positiveInteger = z.number().int().positive();
 
 /** Longest a single check may run before the runner kills its process group. */
-export const MAX_CHECK_TIMEOUT_MS = 3_600_000;
+const MAX_CHECK_TIMEOUT_MS = 3_600_000;
 export const DEFAULT_CHECK_TIMEOUT_MS = 600_000;
 
 /**
@@ -30,7 +30,7 @@ export type CheckProfile = z.infer<typeof CheckProfileSchema>;
  * `npm run <script>` check runs at admission; set only in an execution manifest, never in
  * auto-pi-lot.json.
  */
-export const PinnedCheckProfileSchema = CheckProfileSchema.extend({ definitionDigest: IdSchema.optional() });
+const PinnedCheckProfileSchema = CheckProfileSchema.extend({ definitionDigest: IdSchema.optional() });
 export type PinnedCheckProfile = z.infer<typeof PinnedCheckProfileSchema>;
 
 /** A pinned model route for the real worker: provider and model id as the SDK's registry names them. */

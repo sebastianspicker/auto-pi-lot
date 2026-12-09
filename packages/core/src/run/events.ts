@@ -37,7 +37,7 @@ export function writerSlotsOf(policy: RunPolicy): number {
 }
 
 /** The host admitted a run: the graph it will execute and the policy bounding it. */
-export const RunStartedEventSchema = z
+const RunStartedEventSchema = z
   .strictObject({
     type: z.literal("run_started"),
     ...journalEventBase,
@@ -70,7 +70,7 @@ export type RunStartedEvent = z.infer<typeof RunStartedEventSchema>;
  * effect (worker launch) runs, so recovery can tell a reserved attempt from one that never
  * left the host.
  */
-export const AttemptDispatchedEventSchema = z.strictObject({
+const AttemptDispatchedEventSchema = z.strictObject({
   type: z.literal("attempt_dispatched"),
   ...journalEventBase,
   nodeId: IdSchema,
@@ -80,7 +80,7 @@ export const AttemptDispatchedEventSchema = z.strictObject({
 export type AttemptDispatchedEvent = z.infer<typeof AttemptDispatchedEventSchema>;
 
 /** A worker's own claim about its output; it cannot carry a host acceptance decision. */
-export const ResultProposedEventSchema = z.strictObject({
+const ResultProposedEventSchema = z.strictObject({
   type: z.literal("result_proposed"),
   ...journalEventBase,
   attemptId: IdSchema,
@@ -93,7 +93,7 @@ export type ResultProposedEvent = z.infer<typeof ResultProposedEventSchema>;
  * The host's own acceptance gate outcome, written from the gate's verdict over check and review
  * receipts (decision 0010); here it is an input the reducer consumes, not something it computes.
  */
-export const AcceptanceDecidedEventSchema = z
+const AcceptanceDecidedEventSchema = z
   .strictObject({
     type: z.literal("acceptance_decided"),
     ...journalEventBase,
@@ -113,7 +113,7 @@ export const AcceptanceDecidedEventSchema = z
   });
 export type AcceptanceDecidedEvent = z.infer<typeof AcceptanceDecidedEventSchema>;
 
-export const AttemptFailedEventSchema = z.strictObject({
+const AttemptFailedEventSchema = z.strictObject({
   type: z.literal("attempt_failed"),
   ...journalEventBase,
   attemptId: IdSchema,
@@ -122,7 +122,7 @@ export const AttemptFailedEventSchema = z.strictObject({
 });
 export type AttemptFailedEvent = z.infer<typeof AttemptFailedEventSchema>;
 
-export const LeaseExpiredEventSchema = z.strictObject({
+const LeaseExpiredEventSchema = z.strictObject({
   type: z.literal("lease_expired"),
   ...journalEventBase,
   attemptId: IdSchema,
@@ -130,7 +130,7 @@ export const LeaseExpiredEventSchema = z.strictObject({
 });
 export type LeaseExpiredEvent = z.infer<typeof LeaseExpiredEventSchema>;
 
-export const CancelRequestedEventSchema = z.strictObject({
+const CancelRequestedEventSchema = z.strictObject({
   type: z.literal("cancel_requested"),
   ...journalEventBase,
   reason: z.string().trim().min(1).max(2000),
@@ -138,21 +138,21 @@ export const CancelRequestedEventSchema = z.strictObject({
 export type CancelRequestedEvent = z.infer<typeof CancelRequestedEventSchema>;
 
 /** A worker confirmed it stopped after `cancel_requested`; releases the attempt's permit. */
-export const AttemptStoppedEventSchema = z.strictObject({
+const AttemptStoppedEventSchema = z.strictObject({
   type: z.literal("attempt_stopped"),
   ...journalEventBase,
   attemptId: IdSchema,
 });
 export type AttemptStoppedEvent = z.infer<typeof AttemptStoppedEventSchema>;
 
-export const RunVerifiedEventSchema = z.strictObject({
+const RunVerifiedEventSchema = z.strictObject({
   type: z.literal("run_verified"),
   ...journalEventBase,
   result: RunVerificationResultSchema,
 });
 export type RunVerifiedEvent = z.infer<typeof RunVerifiedEventSchema>;
 
-export const JournalEventSchema = z.discriminatedUnion("type", [
+const JournalEventSchema = z.discriminatedUnion("type", [
   RunStartedEventSchema,
   AttemptDispatchedEventSchema,
   ResultProposedEventSchema,

@@ -1,15 +1,8 @@
 import { createHash } from "node:crypto";
 
-import {
-  type ArtifactStore,
-  digest,
-  type EvidenceRecord,
-  EvidenceRecordSchema,
-  type EvidenceStore,
-  parseDto,
-} from "@auto-pi-lot/core";
+import { digest, type EvidenceRecord, EvidenceRecordSchema, type EvidenceStore, parseDto } from "@auto-pi-lot/core";
 
-/** Largest artifact either store accepts, in bytes. */
+/** Largest artifact the artifact store accepts, in bytes. */
 export const MAX_ARTIFACT_BYTES = 16 * 1_048_576;
 
 /** Checks a record is valid and that its id is the digest of its content; returns the parsed copy. */
@@ -47,24 +40,5 @@ export class MemoryEvidenceStore implements EvidenceStore {
       .filter((record) => record.runId === runId)
       .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
       .map((record) => structuredClone(record));
-  }
-}
-
-/** In-memory artifact store. Bytes are copied on the way in and out. */
-export class MemoryArtifactStore implements ArtifactStore {
-  readonly #artifacts = new Map<string, Uint8Array>();
-
-  async put(bytes: Uint8Array): Promise<string> {
-    if (bytes.byteLength > MAX_ARTIFACT_BYTES) {
-      throw new Error(`Refusing to store an artifact larger than ${MAX_ARTIFACT_BYTES} bytes`);
-    }
-    const id = artifactId(bytes);
-    if (!this.#artifacts.has(id)) this.#artifacts.set(id, Uint8Array.from(bytes));
-    return id;
-  }
-
-  async get(id: string): Promise<Uint8Array | null> {
-    const found = this.#artifacts.get(id);
-    return found === undefined ? null : Uint8Array.from(found);
   }
 }

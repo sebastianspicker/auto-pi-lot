@@ -27,18 +27,18 @@ export interface DispatchCommand {
   readonly repairOf: RejectionRef | null;
 }
 
-export interface EvaluateAcceptanceCommand {
+interface EvaluateAcceptanceCommand {
   readonly type: "evaluate_acceptance";
   readonly nodeId: string;
   readonly attemptId: string;
 }
 
-export interface CancelAttemptCommand {
+interface CancelAttemptCommand {
   readonly type: "cancel_attempt";
   readonly attemptId: string;
 }
 
-export interface CompleteRunCommand {
+interface CompleteRunCommand {
   readonly type: "complete_run";
   readonly status: RunCompletionStatus;
 }

@@ -6,7 +6,7 @@ import type {
   TestCount,
 } from "@auto-pi-lot/core";
 
-export interface ProposalSummary {
+interface ProposalSummary {
   readonly id: string;
   readonly summary: string;
   readonly claims: readonly string[];
@@ -15,7 +15,7 @@ export interface ProposalSummary {
   readonly resultRevision?: string;
 }
 
-export interface CheckSummary {
+interface CheckSummary {
   readonly id: string;
   readonly profileId: string;
   readonly outcome: CheckOutcome;
@@ -24,13 +24,13 @@ export interface CheckSummary {
   readonly logArtifactIds: readonly string[];
 }
 
-export interface ReviewSummary {
+interface ReviewSummary {
   readonly id: string;
   readonly reviewerAttemptId: string;
   readonly verdicts: readonly ReviewCriterionVerdict[];
 }
 
-export interface AcceptanceSummary {
+interface AcceptanceSummary {
   readonly decision: AcceptanceDecision;
   readonly reasons?: readonly string[];
   readonly checkReceiptIds: readonly string[];
@@ -48,7 +48,7 @@ export interface AttemptEvidence {
 /** Records for attempts no proposal or acceptance (and no `attemptNodes` entry) places on a node. */
 export const UNATTRIBUTED_NODE = "(unattributed)";
 
-export interface EvidenceSummaryOptions {
+interface EvidenceSummaryOptions {
   /** Every node id of the run; each gets an entry, empty when it has no evidence. */
   readonly nodeIds?: readonly string[];
   /** Attempt id -> node id from the run state, for attempts whose records name no node. */

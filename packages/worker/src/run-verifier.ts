@@ -10,7 +10,7 @@ import {
 import { runCheck } from "./check-runner.js";
 import { createFingerprintCache, fingerprintWorkspace } from "./workspace.js";
 
-export interface WorkspaceVerifierOptions {
+interface WorkspaceVerifierOptions {
   workspace: string;
   checks: readonly CheckProfile[];
   evidence: EvidenceStore;

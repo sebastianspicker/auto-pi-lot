@@ -1,4 +1,4 @@
-export interface FlagSpec {
+interface FlagSpec {
   /** Flags that take one value. */
   readonly values: readonly string[];
   /** Flags without a value. */
@@ -7,7 +7,7 @@ export interface FlagSpec {
   readonly positionals?: number;
 }
 
-export interface ParsedFlags {
+interface ParsedFlags {
   readonly values: ReadonlyMap<string, string>;
   readonly switches: ReadonlySet<string>;
   readonly positionals: readonly string[];

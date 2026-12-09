@@ -7,7 +7,7 @@ export interface ReplayRejection {
   readonly rejection: Rejection;
 }
 
-export interface ReplayResult {
+interface ReplayResult {
   readonly state: RunState;
   readonly rejections: readonly ReplayRejection[];
 }

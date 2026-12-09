@@ -43,13 +43,13 @@ export interface HostPorts {
 }
 
 /** An event the reducer rejected. It was never persisted and did not change the state. */
-export interface HostRejection {
+interface HostRejection {
   readonly event: JournalEvent;
   readonly rejection: Rejection;
 }
 
 /** What a worker did wrong at the port boundary: its outcome did not match `WorkerOutcomeSchema`. */
-export interface ProtocolViolation {
+interface ProtocolViolation {
   readonly attemptId: string;
   readonly issues: readonly ValidationIssue[];
 }
@@ -58,7 +58,7 @@ export interface ProtocolViolation {
  * `rejected`: the reducer refused the event (recorded in `rejections`). `invalid`: the event the
  * host built does not satisfy the event schema, so it was never decided or stored.
  */
-export type SubmitResult =
+type SubmitResult =
   | { readonly applied: true; readonly commands: readonly Command[] }
   | { readonly applied: false; readonly reason: "rejected"; readonly rejection: Rejection }
   | { readonly applied: false; readonly reason: "invalid"; readonly issues: readonly ValidationIssue[] };
@@ -86,7 +86,7 @@ const MAX_REJECTIONS = 200;
 const MAX_PROTOCOL_VIOLATIONS = 100;
 
 /** A persisted log must replay without a single rejection; one that does not is corrupt. */
-export class JournalReplayError extends Error {
+class JournalReplayError extends Error {
   readonly runId: string;
   readonly rejections: readonly ReplayRejection[];
 

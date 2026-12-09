@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { DependencyCondition } from "../graph/spec.js";
 
 /** Execution progress of a node's current attempt; independent of result trust. */
-export const ExecutionStateSchema = z.enum([
+const ExecutionStateSchema = z.enum([
   "pending",
   "ready",
   "running",
@@ -18,7 +18,7 @@ export const ExecutionStateSchema = z.enum([
 export type ExecutionState = z.infer<typeof ExecutionStateSchema>;
 
 /** Host trust in a produced result; separate from whether execution finished. */
-export const ResultDispositionSchema = z.enum(["unverified", "verifying", "accepted", "rejected", "invalidated"]);
+const ResultDispositionSchema = z.enum(["unverified", "verifying", "accepted", "rejected", "invalidated"]);
 export type ResultDisposition = z.infer<typeof ResultDispositionSchema>;
 
 export const FailureCategorySchema = z.enum([

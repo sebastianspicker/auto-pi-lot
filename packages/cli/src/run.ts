@@ -78,7 +78,7 @@ export const RUN_USAGE =
 const FAKE_POLICY: RunPolicy = { maxConcurrent: 2, maxAttemptsPerNode: 2 };
 const PI_POLICY: RunPolicy = { maxConcurrent: 1, maxAttemptsPerNode: 2, maxConcurrentWriters: 1 };
 
-export interface RunOptions {
+interface RunOptions {
   readonly worker: "fake" | "pi";
   /** Whether `--worker` was given; a resume must say which worker kind it continues with. */
   readonly workerExplicit: boolean;
@@ -118,9 +118,7 @@ const VALUE_FLAGS = [
 const SWITCHES = ["--allow-warnings", "--quiet", "--dry-run"] as const;
 
 /** Parses `run`'s arguments; never throws, so the entry point can print the usage line. */
-export function parseRunArgs(
-  args: readonly string[],
-): { ok: true; options: RunOptions } | { ok: false; error: string } {
+function parseRunArgs(args: readonly string[]): { ok: true; options: RunOptions } | { ok: false; error: string } {
   const parsed = parseFlags(args, { values: VALUE_FLAGS, switches: SWITCHES });
   if (!parsed.ok) return parsed;
   const { values, switches } = parsed.flags;
@@ -216,7 +214,7 @@ export function parseRunArgs(
   };
 }
 
-export interface RunOutput {
+interface RunOutput {
   readonly mode: "run";
   readonly worker: "fake" | "pi";
   readonly route?: ModelRoute;

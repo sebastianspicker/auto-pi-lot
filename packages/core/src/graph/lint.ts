@@ -1,14 +1,14 @@
 import { isCheckerRole } from "./spec.js";
 import type { ValidatedGraph } from "./validate.js";
 
-export type GraphWarningCode =
+type GraphWarningCode =
   | "isolated_node"
   | "checker_without_input"
   | "unverified_producer"
   | "checker_with_checks"
   | "checker_with_many_candidates";
 
-export interface GraphWarning {
+interface GraphWarning {
   readonly code: GraphWarningCode;
   readonly path: (string | number)[];
   readonly message: string;

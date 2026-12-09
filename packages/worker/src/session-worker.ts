@@ -56,7 +56,7 @@ export interface SessionOpenRequest {
    */
   loadContextFiles: boolean;
 }
-export type SessionOpener = (request: SessionOpenRequest) => Promise<CodingSession>;
+type SessionOpener = (request: SessionOpenRequest) => Promise<CodingSession>;
 
 /** The most changed paths a proposal lists; the schema allows no more. */
 const MAX_CHANGED_PATHS = 500;

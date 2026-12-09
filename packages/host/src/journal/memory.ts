@@ -1,6 +1,6 @@
 import type { JournalEvent, JournalReadResult, JournalStore } from "@auto-pi-lot/core";
 
-export interface MemoryJournalOptions {
+interface MemoryJournalOptions {
   /** Test hook, called before an event is stored. Throwing simulates a persistence failure. */
   readonly beforeAppend?: (event: JournalEvent) => void;
 }

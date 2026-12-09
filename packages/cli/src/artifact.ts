@@ -8,12 +8,12 @@ import { sanitizeLine } from "./run.js";
 
 export const ARTIFACT_USAGE = "Usage: auto-pi-lot artifact <id> [--workspace <dir>]";
 
-export interface ArtifactOptions {
+interface ArtifactOptions {
   readonly id: string;
   readonly workspace: string | null;
 }
 
-export function parseArtifactArgs(
+function parseArtifactArgs(
   args: readonly string[],
 ): { ok: true; options: ArtifactOptions } | { ok: false; error: string } {
   const parsed = parseFlags(args, { values: ["--workspace"], switches: [], positionals: 1 });

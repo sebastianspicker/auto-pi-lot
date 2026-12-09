@@ -8,10 +8,10 @@ const nonNegativeInteger = z.number().int().nonnegative();
  * never reported as zero. `source` separates task turns from compaction summaries so
  * accounting can attribute each call.
  */
-export const UsageSourceSchema = z.enum(["turn", "compaction"]);
+const UsageSourceSchema = z.enum(["turn", "compaction"]);
 export type UsageSource = z.infer<typeof UsageSourceSchema>;
 
-export const UsageEventSchema = z.discriminatedUnion("qualification", [
+const UsageEventSchema = z.discriminatedUnion("qualification", [
   z.strictObject({
     type: z.literal("usage"),
     qualification: z.literal("reported"),
@@ -27,50 +27,44 @@ export const UsageEventSchema = z.discriminatedUnion("qualification", [
     source: UsageSourceSchema,
   }),
 ]);
-export type UsageEvent = z.infer<typeof UsageEventSchema>;
 
-export const ToolCallEventSchema = z.strictObject({
+const ToolCallEventSchema = z.strictObject({
   type: z.literal("tool_call"),
   callId: z.string().trim().min(1),
   toolName: z.string().trim().min(1),
 });
-export type ToolCallEvent = z.infer<typeof ToolCallEventSchema>;
 
-export const ToolResultEventSchema = z.strictObject({
+const ToolResultEventSchema = z.strictObject({
   type: z.literal("tool_result"),
   callId: z.string().trim().min(1),
   isError: z.boolean(),
 });
-export type ToolResultEvent = z.infer<typeof ToolResultEventSchema>;
 
 /** Longest assistant message text a session surfaces; longer ones are cut and flagged. */
 export const MAX_ASSISTANT_TEXT_LENGTH = 65_536;
 
 /** The text of one completed assistant message, in order; the worker reads its report from the last. */
-export const AssistantMessageEventSchema = z.strictObject({
+const AssistantMessageEventSchema = z.strictObject({
   type: z.literal("assistant_message"),
   text: z.string().max(MAX_ASSISTANT_TEXT_LENGTH),
   truncated: z.boolean(),
 });
-export type AssistantMessageEvent = z.infer<typeof AssistantMessageEventSchema>;
 
-export const SettledReasonSchema = z.enum(["completed", "aborted", "error"]);
+const SettledReasonSchema = z.enum(["completed", "aborted", "error"]);
 export type SettledReason = z.infer<typeof SettledReasonSchema>;
 
-export const SettledEventSchema = z.strictObject({
+const SettledEventSchema = z.strictObject({
   type: z.literal("settled"),
   reason: SettledReasonSchema,
 });
-export type SettledEvent = z.infer<typeof SettledEventSchema>;
 
 /** Bounds a provider error message; never a place for credentials or raw payloads. */
 export const MAX_SESSION_ERROR_MESSAGE_LENGTH = 2000;
 
-export const ErrorEventSchema = z.strictObject({
+const ErrorEventSchema = z.strictObject({
   type: z.literal("error"),
   message: z.string().trim().min(1).max(MAX_SESSION_ERROR_MESSAGE_LENGTH),
 });
-export type ErrorEvent = z.infer<typeof ErrorEventSchema>;
 
 /** Provider-neutral session event, mapped from an SDK's own event stream. */
 export const SessionEventSchema = z.discriminatedUnion("type", [

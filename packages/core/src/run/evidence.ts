@@ -60,10 +60,10 @@ export const ResultProposalSchema = z
   });
 export type ResultProposal = z.infer<typeof ResultProposalSchema>;
 
-export const CheckOutcomeSchema = z.enum(["pass", "fail", "error", "timeout"]);
+const CheckOutcomeSchema = z.enum(["pass", "fail", "error", "timeout"]);
 export type CheckOutcome = z.infer<typeof CheckOutcomeSchema>;
 
-export const TestCountSchema = z.strictObject({
+const TestCountSchema = z.strictObject({
   passed: z.number().int().nonnegative(),
   failed: z.number().int().nonnegative(),
   skipped: z.number().int().nonnegative(),
@@ -95,9 +95,8 @@ export const CheckReceiptSchema = z.strictObject({
 export type CheckReceipt = z.infer<typeof CheckReceiptSchema>;
 
 export const ReviewVerdictSchema = z.enum(["pass", "fail", "unclear"]);
-export type ReviewVerdict = z.infer<typeof ReviewVerdictSchema>;
 
-export const ReviewCriterionVerdictSchema = z.strictObject({
+const ReviewCriterionVerdictSchema = z.strictObject({
   criterion: z.string().trim().min(1).max(2000),
   verdict: ReviewVerdictSchema,
   evidenceIds: z.array(IdSchema).max(64),
@@ -165,7 +164,6 @@ export const EvidenceRecordSchema = z.discriminatedUnion("kind", [
   AcceptanceRecordSchema,
 ]);
 export type EvidenceRecord = z.infer<typeof EvidenceRecordSchema>;
-export type EvidenceKind = EvidenceRecord["kind"];
 
 /**
  * An evidence record's identity is the digest of its content without the `id` field, so the

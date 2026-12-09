@@ -54,7 +54,7 @@ export function isCheckableLink(link: string): boolean {
 }
 
 /** Whether a repository-relative path escapes the repository root. */
-export function isOutsideRepository(resolved: string): boolean {
+function isOutsideRepository(resolved: string): boolean {
   return resolved === ".." || resolved.startsWith(`..${sep}`);
 }
 
@@ -65,7 +65,7 @@ export function stripAnchor(link: string): string {
 }
 
 /** Decodes percent-escapes in a link path; a malformed escape leaves the raw path. */
-export function decodePath(path: string): string {
+function decodePath(path: string): string {
   try {
     return decodeURIComponent(path);
   } catch {

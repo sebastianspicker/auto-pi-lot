@@ -15,14 +15,12 @@ import { runtimePaths } from "./paths.js";
 
 export const STATUS_USAGE = "Usage: auto-pi-lot status [--workspace <dir>] [--journal <dir>]";
 
-export interface StatusOptions {
+interface StatusOptions {
   readonly workspace: string | null;
   readonly journalDir: string | null;
 }
 
-export function parseStatusArgs(
-  args: readonly string[],
-): { ok: true; options: StatusOptions } | { ok: false; error: string } {
+function parseStatusArgs(args: readonly string[]): { ok: true; options: StatusOptions } | { ok: false; error: string } {
   const parsed = parseFlags(args, { values: ["--workspace", "--journal"], switches: [] });
   if (!parsed.ok) return parsed;
   const { values } = parsed.flags;
@@ -32,7 +30,7 @@ export function parseStatusArgs(
   };
 }
 
-export interface RunListing {
+interface RunListing {
   readonly worker: "fake" | "pi" | null;
   readonly verification: RunVerificationResult | null;
   readonly runId: string;
@@ -44,7 +42,7 @@ export interface RunListing {
   readonly graphId: string | null;
 }
 
-export interface RunListingError {
+interface RunListingError {
   readonly runId: string;
   readonly error: string;
 }
