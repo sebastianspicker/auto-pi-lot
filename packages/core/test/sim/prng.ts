@@ -2,7 +2,7 @@
  * Small inline mulberry32 PRNG (no dependency): deterministic across platforms given the
  * same 32-bit seed. Only used by the simulation harness, never by engine source.
  */
-export function mulberry32(seed: number): () => number {
+function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
   return function next(): number {
     a = (a + 0x6d2b79f5) | 0;

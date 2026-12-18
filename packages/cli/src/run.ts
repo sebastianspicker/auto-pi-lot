@@ -27,7 +27,6 @@ import {
   type ThinkingLevel,
   ThinkingLevelSchema,
   type ValidatedGraph,
-  type ValidationIssue,
   validateGraph,
   validateGraphChecks,
   validateReviewLimits,
@@ -80,8 +79,6 @@ const PI_POLICY: RunPolicy = { maxConcurrent: 1, maxAttemptsPerNode: 2, maxConcu
 
 interface RunOptions {
   readonly worker: "fake" | "pi";
-  /** Whether `--worker` was given; a resume must say which worker kind it continues with. */
-  readonly workerExplicit: boolean;
   readonly workspace: string | null;
   readonly configFile: string | null;
   readonly journalDir: string | null;
@@ -197,7 +194,6 @@ function parseRunArgs(args: readonly string[]): { ok: true; options: RunOptions 
     ok: true,
     options: {
       worker,
-      workerExplicit: values.has("--worker"),
       workspace: values.get("--workspace") ?? null,
       configFile: values.get("--config") ?? null,
       journalDir: values.get("--journal") ?? null,
@@ -277,10 +273,6 @@ function progressLine(event: JournalEvent, index: number, nodeOfAttempt: Map<str
   if (summary.category !== undefined) parts.push(`category=${summary.category}`);
   if (summary.reason !== undefined) parts.push(`reason=${summary.reason}`);
   return parts.join(" ");
-}
-
-function printIssues(file: string, issues: readonly ValidationIssue[]): void {
-  printInvalidGraph(file, issues);
 }
 
 /** Control characters other than newline and tab are shown escaped, so a log line cannot drive the terminal. */
@@ -382,7 +374,7 @@ async function loadPlan(
       : read.value;
   const validated = validateGraph(plan);
   if (!validated.ok) {
-    printIssues(file, validated.issues);
+    printInvalidGraph(file, validated.issues);
     return { ok: false, code: 1 };
   }
   return { ok: true, graph: validated.graph };
@@ -534,7 +526,7 @@ export async function runRun(args: readonly string[]): Promise<number> {
     ...(resumed ? [] : validateReviewLimits(graph)),
   ];
   if (planIssues.length > 0) {
-    printIssues(options.graphFile ?? options.resume ?? "", planIssues);
+    printInvalidGraph(options.graphFile ?? options.resume ?? "", planIssues);
     return 1;
   }
   const finalCheckIds =

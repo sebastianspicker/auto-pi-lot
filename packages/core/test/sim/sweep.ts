@@ -1,6 +1,6 @@
 #!/usr/bin/env -S npx tsx
 /**
- * Longer, ad hoc seed sweep for the deterministic simulation. `npm run check` only runs a
+ * Longer, ad hoc seed sweep for the deterministic simulation. `npm test` only runs a
  * fixed, fast set of seeds (see `sim.test.ts`); this CLI runs many more and reports any
  * failing seed as a regression candidate.
  *
@@ -32,6 +32,5 @@ for (let offset = 0; offset < count; offset += 1) {
   }
 }
 
-const ran = count;
-console.log(`${ran - failures}/${ran} seeds passed (seeds ${startSeed}..${startSeed + count - 1}).`);
+console.log(`${count - failures}/${count} seeds passed (seeds ${startSeed}..${startSeed + count - 1}).`);
 process.exit(failures > 0 ? 1 : 0);

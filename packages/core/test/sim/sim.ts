@@ -18,17 +18,6 @@ import {
 } from "../../src/index.js";
 import { Prng } from "./prng.js";
 
-export interface SimOptions {
-  readonly maxSteps?: number;
-}
-
-export interface SimResult {
-  readonly seed: number;
-  readonly steps: number;
-  readonly finalState: RunState;
-  readonly journal: readonly JournalEvent[];
-}
-
 function randomGraph(rng: Prng, runId: string): GraphSpec {
   const nodeCount = rng.intBetween(1, 8);
   const nodeIds = Array.from({ length: nodeCount }, (_, i) => `n${i}`);
@@ -97,8 +86,8 @@ const FAILURE_CATEGORIES: readonly FailureCategory[] = ["worker_crashed", "check
  * a fake acceptance gate answers `evaluate_acceptance` at random. Every applied event is
  * checked against the reducer's invariants before the next one is delivered.
  */
-export function simulate(seed: number, options: SimOptions = {}): SimResult {
-  const maxSteps = options.maxSteps ?? 800;
+export function simulate(seed: number): void {
+  const maxSteps = 800;
   const rng = new Prng(seed);
   const runId = `run-${seed}`;
   const graph = randomGraph(rng, runId);
@@ -680,6 +669,4 @@ export function simulate(seed: number, options: SimOptions = {}): SimResult {
     `seed ${seed}: replay(journal) rejected an event from the accepted log`,
   );
   assert.deepStrictEqual(replayed.state, state, `seed ${seed}: replay(journal) does not match the live final state`);
-
-  return { seed, steps: step, finalState: state, journal };
 }
