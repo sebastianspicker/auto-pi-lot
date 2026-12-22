@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -59,7 +62,7 @@ interface SpawnCall {
 
 const CLI = fileURLToPath(import.meta.url);
 
-function setup(cliPath: () => string = () => CLI, readTimeoutMs?: number) {
+function setup(cliPath: () => string = () => CLI, readTimeoutMs?: number, execPath?: string) {
   const calls: SpawnCall[] = [];
   const notices: Array<{ message: string; level: string }> = [];
   const widgets: Array<string[] | undefined> = [];
@@ -68,6 +71,7 @@ function setup(cliPath: () => string = () => CLI, readTimeoutMs?: number) {
     cliPath,
     env: { PATH: "fake" },
     ...(readTimeoutMs === undefined ? {} : { readTimeoutMs }),
+    ...(execPath === undefined ? {} : { execPath }),
     spawn: (command, args, options) => {
       const child = new FakeChild();
       calls.push({ command, args, options, child });
@@ -76,6 +80,7 @@ function setup(cliPath: () => string = () => CLI, readTimeoutMs?: number) {
   });
   const ctx = {
     cwd: "/work/repo",
+    hasUI: true,
     ui: {
       notify: (message: string, level: string) => notices.push({ message, level }),
       setWidget: (_key: string, content: string[] | undefined) => widgets.push(content),
@@ -396,6 +401,7 @@ test("a run outlives a stale Pi context: progress and the final notice never thr
   // Pi's command context checks liveness on every `ui` access and throws once the session is replaced.
   const liveCtx = {
     cwd: ctx.cwd,
+    hasUI: true,
     get ui() {
       if (stale) throw new Error("This extension ctx is stale after session replacement");
       return ui;
@@ -413,6 +419,7 @@ test("a run outlives a stale Pi context: progress and the final notice never thr
   const throwing = setup();
   const brokenCtx = {
     cwd: "/work/repo",
+    hasUI: true,
     ui: {
       notify: () => {
         throw new Error("ui gone");
@@ -468,4 +475,79 @@ test("an error event after the child started does not free the slot while it sti
   child.exit(0, JSON.stringify({ runId: "r", finalStatus: "succeeded" }));
   await tick();
   assert.deepEqual(notices.at(-1), { message: "graph run r: succeeded (exit 0)", level: "info" });
+});
+
+test("the CLI runs under node even when Pi is its own executable", async () => {
+  for (const [execPath, expected] of [
+    ["/usr/local/bin/pi", "node"],
+    ["C:\\Tools\\pi.exe", "node"],
+    ["/opt/node/bin/node", "/opt/node/bin/node"],
+    ["/opt/bun/bin/bun", "/opt/bun/bin/bun"],
+  ] as const) {
+    const { graph, calls, ctx } = setup(undefined, undefined, execPath);
+    await graph.handler("run plan.json", ctx);
+    assert.equal(calls[0]?.command, expected);
+  }
+});
+
+test("a run needs an interactive Pi: a print-mode Pi would quit and cancel it at once", async () => {
+  const { graph, calls, ctx } = setup();
+  const printMode = { ...ctx, hasUI: false } as ExtensionCommandContext;
+  await assert.rejects(graph.handler("run plan.json", printMode), /interactive/);
+  await assert.rejects(graph.handler("resume run-1", printMode), /interactive/);
+  assert.equal(calls.length, 0);
+});
+
+test("nothing the CLI prints can send control characters to the terminal", async () => {
+  const { graph, calls, notices, widgets, statuses, ctx } = setup();
+  const evil = "\u001b]52;c;ZXZpbA==\u0007\u009b31m";
+  const status = graph.handler("status", ctx);
+  calls[0]?.child.exit(0, JSON.stringify({ runs: [{ runId: `run-${evil}`, error: evil }] }));
+  await status;
+  await graph.handler("run plan.json", ctx);
+  calls[1]?.child.stderr.write(`${evil} progress\n`);
+  await tick();
+  calls[1]?.child.exit(1, "");
+  await tick();
+  const shown = [...notices.map((notice) => notice.message), ...widgets.flat(), ...statuses].join("\n");
+  assert.match(shown, /progress/);
+  for (const char of shown) {
+    const code = char.charCodeAt(0);
+    assert.ok(char === "\n" || (code >= 0x20 && !(code >= 0x7f && code <= 0x9f)), `control character ${code}`);
+  }
+});
+
+test("a character split between two chunks arrives whole", async () => {
+  const { graph, calls, notices, ctx } = setup();
+  const pending = graph.handler("inspect run-1", ctx);
+  const bytes = Buffer.from(JSON.stringify({ runId: "run-1", status: "läuft" }));
+  const middle = bytes.indexOf(0xc3) + 1;
+  calls[0]?.child.stdout.write(bytes.subarray(0, middle));
+  await tick();
+  calls[0]?.child.stdout.write(bytes.subarray(middle));
+  calls[0]?.child.exit(0);
+  await pending;
+  assert.match(notices[0]?.message ?? "", /läuft/);
+});
+
+test("a run gets its own process group, so closing the terminal does not signal it twice", {
+  skip: process.platform === "win32",
+  timeout: 20_000,
+}, async () => {
+  const directory = await mkdtemp(join(tmpdir(), "apl-graph-group-"));
+  const cli = join(directory, "cli.mjs");
+  await writeFile(
+    cli,
+    '// Signal 0 only asks whether a group with this id exists.\nlet runId = "own-group";\ntry { process.kill(-process.pid, 0); } catch { runId = "shared-group"; }\nconsole.log(JSON.stringify({ runId, finalStatus: "succeeded" }));\n',
+  );
+  const notices: string[] = [];
+  const graph = createGraphCommand({ cliPath: () => cli });
+  const ctx = {
+    cwd: directory,
+    hasUI: true,
+    ui: { notify: (message: string) => notices.push(message), setWidget() {}, setStatus() {} },
+  } as unknown as ExtensionCommandContext;
+  await graph.handler("run plan.json", ctx);
+  while (notices.length === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.match(notices[0] ?? "", /own-group/);
 });

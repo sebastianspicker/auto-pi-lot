@@ -1502,3 +1502,80 @@ function required<T>(value: T | null | undefined): T {
   assert.ok(value !== undefined && value !== null, "Required test fixture is missing");
   return value;
 }
+
+/** A run with one started attempt. */
+function runningSolo() {
+  const started = apply(initialState(), runStarted("run-solo", soloGraph));
+  const dispatch = required(dispatchCommands(started.commands)[0]);
+  const state = apply(
+    started.state,
+    attemptDispatched("run-solo", "implement", dispatch.attemptId, dispatch.fencingToken),
+  ).state;
+  return { reserved: started.state, dispatch, state };
+}
+
+function refused(state: RunState, event: JournalEvent, code: string): void {
+  const result = decide(state, event);
+  assert.equal(result.rejection?.code, code, event.type);
+  assert.equal(result.state, state, "a refused event changes nothing");
+  assert.deepEqual(result.commands, []);
+}
+
+test("an event with another token ends no live attempt and confirms no reservation", () => {
+  const { reserved, dispatch, state } = runningSolo();
+  const { attemptId, fencingToken } = dispatch;
+  refused(state, attemptFailed("run-solo", attemptId, fencingToken + 1), "stale_fencing_token");
+  refused(state, leaseExpired("run-solo", attemptId, fencingToken + 1), "stale_fencing_token");
+  refused(reserved, attemptDispatched("run-solo", "implement", attemptId, fencingToken + 1), "invalid_transition");
+});
+
+test("a decision that names another node than the attempt's is refused", () => {
+  const started = apply(initialState(), runStarted("run-independent", independentGraph));
+  const [a, b] = dispatchCommands(started.commands);
+  assert.ok(a && b);
+  let state = started.state;
+  for (const { nodeId, attemptId, fencingToken } of [a, b]) {
+    state = apply(state, attemptDispatched("run-independent", nodeId, attemptId, fencingToken)).state;
+    state = apply(state, resultProposed("run-independent", attemptId, fencingToken)).state;
+  }
+  refused(state, acceptanceDecided("run-independent", b.nodeId, a.attemptId, "accepted"), "invalid_transition");
+});
+
+test("a final verification nobody asked for cannot end a run", () => {
+  const { state } = runningSolo();
+  const result = {
+    outcome: "passed" as const,
+    sourceDigest: "sha256:t",
+    checkProfileIds: [],
+    checkReceiptIds: [],
+    reasons: [],
+  };
+  refused(
+    state,
+    { type: "run_verified", schemaVersion: 1, eventId: eventId(), runId: "run-solo", at: AT, result },
+    "invalid_transition",
+  );
+});
+
+test("a crash after a rejection keeps the rejection for the next attempt, and an expired lease is named", () => {
+  const { dispatch, state } = runningSolo();
+  const rejection = { attemptId: dispatch.attemptId, receiptIds: ["receipt-9"] };
+  let result = apply(state, resultProposed("run-solo", dispatch.attemptId, dispatch.fencingToken));
+  result = apply(
+    result.state,
+    acceptanceDecided("run-solo", "implement", dispatch.attemptId, "rejected", rejection.receiptIds),
+  );
+  const repair = required(dispatchCommands(result.commands)[0]);
+  assert.deepEqual(repair.repairOf, rejection);
+  result = apply(result.state, attemptDispatched("run-solo", "implement", repair.attemptId, repair.fencingToken));
+  result = apply(result.state, leaseExpired("run-solo", repair.attemptId, repair.fencingToken));
+  assert.equal(result.state.nodes.implement?.failureCategory, "lease_lost");
+  assert.deepEqual(result.state.nodes.implement?.lastRejection, rejection);
+});
+
+test("a second cancel is refused while the first is still being carried out", () => {
+  const { state } = runningSolo();
+  const cancelling = apply(state, cancelRequested("run-solo")).state;
+  assert.equal(cancelling.status, "cancelling");
+  refused(cancelling, cancelRequested("run-solo"), "invalid_transition");
+});

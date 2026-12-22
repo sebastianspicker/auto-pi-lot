@@ -196,7 +196,7 @@ function invalidateConsumers(
           ...current.nodes,
           [edge.to]: {
             ...consumer,
-            execution: current.status === "cancelling" ? ("cancelled" as const) : ("pending" as const),
+            execution: "pending" as const, // Cancellation drops every reservation, so none exists then.
             reservedAttemptId: null,
             reservedFencingToken: null,
             reservedConsumes: null,
@@ -865,7 +865,7 @@ function guardEvent(state: RunState, event: JournalEvent): DecideResult | null {
   // Defensive: keeps `decide` total even if a caller casts non-object garbage past the
   // `JournalEvent` type instead of going through `parseJournalEvent` first.
   if (typeof event !== "object" || event === null) {
-    return reject(state, "invalid_transition", `Malformed event: ${JSON.stringify(event)}`);
+    return reject(state, "invalid_transition", `Malformed event: ${String(event)}`);
   }
   if (state.appliedEventIds.includes(event.eventId)) {
     return reject(state, "duplicate_event", `Event already applied: ${event.eventId}`);
@@ -915,7 +915,7 @@ function applyHandler(state: RunState, event: JournalEvent): DecideResult {
 }
 
 /**
- * Total pure reducer: never throws. A rejection returns the original `state` reference
+ * Pure reducer, total over the events `parseJournalEvent` accepts: it never throws on one. A rejection returns the original `state` reference
  * unchanged. On success, marks the event applied, fails the dependents of producers that can
  * no longer be accepted, requests due acceptances, runs the dispatch loop, then checks for run
  * completion, all before returning to the caller.

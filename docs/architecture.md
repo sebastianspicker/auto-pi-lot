@@ -7,8 +7,8 @@ judges results from recorded evidence, `worker` runs one attempt at a time throu
 session in your repository and runs your checks, `pi` connects to Pi sessions, and `cli` wires
 it all together. A plan runs end to end with real Pi sessions (`run --worker pi`) or with the
 fake worker, is journaled and survives a restart. The code is split so that the decision-making
-part (`core`) can never reach into the Pi-specific part or into any effect, and the linter
-checks this on every change. [Architecture: What runs today, Packages]
+part (`core`) can never reach into the Pi-specific part or into any effect, and `npm run check`
+tests this. [Architecture: What runs today, Packages]
 
 _About this page._ It is a plain-language edition of the architecture page for engineers and
 engineering leads who want to understand what the code does today and how it is organised,
@@ -92,19 +92,21 @@ today]
 What runs today]
 
 The actions on the outside world are the host's journal, evidence and artifact writes, the
-worker's check processes, and the model calls made through the Pi session the `cli` composes.
+worker's check processes, the `git` calls behind fingerprints and restore points (which add a ref),
+the lock files, the session transcripts, and the model calls and file edits made through the Pi
+session the `cli` composes.
 Everything else exists as the reducer's _commands_ (instructions for the host) and as the
 ports the host is given. [Architecture: What runs today]
 
 ## Packages
 
-| Package                                               | Responsible for                                                                                                                                                                                                                                        | May use                                                                            |
-| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------- |
-| [`@auto-pi-lot/core`](../packages/core/README.md)     | The deterministic, provider-neutral core: data formats on the wire and their canonical identities, the plan format and its checking, the vocabulary of run states, journal events, the reducer and replay, evidence records, and the session interface | `zod` (a schema library) and `node:crypto`                                         |
-| [`@auto-pi-lot/host`](../packages/host/README.md)     | The host loop (`RunHost`), the journal, evidence and artifact stores, the evidence gate, and the scripted fake worker and gate                                                                                                                         | `@auto-pi-lot/core` and Node's file system                                         |
-| [`@auto-pi-lot/worker`](../packages/worker/README.md) | The session worker, the check runner, the workspace fingerprint and the task packet                                                                                                                                                                    | `@auto-pi-lot/core` and Node's file system and child processes                     |
-| [`@auto-pi-lot/pi`](../packages/pi/README.md)         | Everything tied to the Pi SDK: the session adapter, the session opener and the Pi extension entry point                                                                                                                                                | Only the session part of core (`@auto-pi-lot/core/session`), and the Pi SDK        |
-| [`@auto-pi-lot/cli`](../packages/cli/README.md)       | The operator's entry point (`init`, `validate`, `check`, `run`, `inspect`, `status`, `artifact`, `demo`, `trace`) and the place where the parts are wired together                                                                                     | `@auto-pi-lot/core`, `@auto-pi-lot/host`, `@auto-pi-lot/worker`, `@auto-pi-lot/pi` |
+| Package                                               | Responsible for                                                                                                                                                                                                                                        | May use                                                                                                  |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| [`@auto-pi-lot/core`](../packages/core/README.md)     | The deterministic, provider-neutral core: data formats on the wire and their canonical identities, the plan format and its checking, the vocabulary of run states, journal events, the reducer and replay, evidence records, and the session interface | `zod` (a schema library) and `node:crypto`                                                               |
+| [`@auto-pi-lot/host`](../packages/host/README.md)     | The host loop (`RunHost`), the journal, evidence and artifact stores, the evidence gate, and the scripted fake worker and gate                                                                                                                         | `@auto-pi-lot/core` and Node's file system                                                               |
+| [`@auto-pi-lot/worker`](../packages/worker/README.md) | The session worker, the check runner, the workspace fingerprint and the task packet                                                                                                                                                                    | `@auto-pi-lot/core` and Node's file system and child processes                                           |
+| [`@auto-pi-lot/pi`](../packages/pi/README.md)         | Everything tied to the Pi SDK: the session adapter, the session opener and the Pi extension entry point                                                                                                                                                | The session part of core (`@auto-pi-lot/core/session`), the Pi SDK, and Node's files and child processes |
+| [`@auto-pi-lot/cli`](../packages/cli/README.md)       | The operator's entry point (`init`, `validate`, `check`, `run`, `inspect`, `status`, `artifact`, `demo`, `trace`) and the place where the parts are wired together                                                                                     | `@auto-pi-lot/core`, `@auto-pi-lot/host`, `@auto-pi-lot/worker`, `@auto-pi-lot/pi`                       |
 
 Which package may import which (arrows point from the importer to what it imports):
 
@@ -136,17 +138,18 @@ the session interface, code tied to the Pi SDK cannot reach into run decisions, 
 
 ### How the rules are enforced
 
-Each rule is checked automatically by the Biome linter when `npm run lint` runs, so a
-violation fails the build rather than depending on review. [Architecture: Enforcement]
+Biome checks the rules when `npm run lint` (part of `npm run check`) runs, and
+`scripts/test/boundaries.test.ts` covers what Biome cannot see: `require`, computed imports,
+`getBuiltinModule`, and what each `package.json` declares. [Architecture: Enforcement]
 
 | Rule                                                                                                                                           | Checked by                                                                                                                                                      |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A package may only use libraries declared in its own `package.json`. Only `pi` declares the Pi SDK, and no package declares `cli`.             | Biome `noUndeclaredDependencies`                                                                                                                                |
+| A package may only use libraries declared in its own `package.json`. Only `pi` declares the Pi SDK, and no package declares `cli`.             | Biome `noUndeclaredDependencies`; the declarations by `boundaries.test.ts`                                                                                      |
 | Code in `core/src` may only use `zod`, `node:crypto` and its own files.                                                                        | Biome `noRestrictedImports`, set for `packages/core/src`                                                                                                        |
 | Code in `host/src` may only use `@auto-pi-lot/core`, the Node built-ins `crypto`, `fs` and `path`, and its own files.                          | Biome `noRestrictedImports`, set for `packages/host/src`                                                                                                        |
 | Code in `worker/src` may only use `@auto-pi-lot/core`, the Node built-ins `child_process`, `crypto`, `fs`, `os` and `path`, and its own files. | Biome `noRestrictedImports`, set for `packages/worker/src`                                                                                                      |
 | `pi` uses `@auto-pi-lot/core/session`, never the whole of `@auto-pi-lot/core`.                                                                 | Biome `noRestrictedImports`, set for `packages/pi`                                                                                                              |
-| No circular imports, including type-only ones and ones across packages.                                                                        | Biome `noImportCycles` (`ignoreTypes: false`)                                                                                                                   |
+| No circular imports, including type-only ones; none across packages, because each may declare only lower ones.                                 | Biome `noImportCycles` (`ignoreTypes: false`) within a package, `boundaries.test.ts` across them                                                                |
 | No file may reach directly into another package's `src` or `dist` folder. TypeScript's project references would otherwise quietly allow this.  | Biome `noRestrictedImports`, set for `packages/*/src` and repeated in the `core` and `pi` settings, because a package-specific setting replaces the general one |
 
 ## How a run works
@@ -195,8 +198,8 @@ flowchart LR
 `runRun` is the composition root: it builds the stores, the Pi session opener, the worker,
 the gate and the verifier and hands them to `RunHost` as `HostPorts`. `RunHost` is the only
 thing that talks to the reducer and the journal. The worker opens the Pi session in-process
-through `createPiSessionOpener` (`packages/pi`); the model's own `bash` tool calls and the
-check commands are the only child processes. The `/graph` extension never imports the CLI; it
+through `createPiSessionOpener` (`packages/pi`). The child processes are the model's own `bash` tool
+calls, the check commands, and `git` for every fingerprint. The `/graph` extension never imports the CLI; it
 starts it as a child process and reads its output. Before the first attempt, the CLI also runs
 `git` to record a restore point (see [Runtime state](#runtime-state-on-disk)).
 
@@ -226,7 +229,7 @@ sequenceDiagram
   participant pi as Pi session
   participant gate as EvidenceGate
   participant verifier as WorkspaceVerifier
-  cli->>cli: restore point, locks, pin checks
+  cli->>cli: locks, restore point, pin checks
   cli->>host: RunHost.start(ports, graph, policy)
   host->>journal: run_started
   Note over host: decide → dispatch
@@ -315,15 +318,15 @@ Where in the code: [packages/core/src/run/state.ts](../packages/core/src/run/sta
 
 All state a run leaves behind, relative to the workspace. Nothing here is committed to Git.
 
-| Location                                              | Holds                                                                       | Written by                 |
-| ----------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
-| `auto-pi-lot.json`, `auto-pi-lot.plan.json`           | Check profiles, policy, model; the plan                                     | `init`, then you           |
-| `.auto-pi-lot/journal/run-<runId>.jsonl`              | The append-only event log, the source of truth for a run                    | `FileJournalStore`         |
-| `.auto-pi-lot/evidence/run-<runId>/<kind>-<hex>.json` | Proposals, check and review receipts, acceptance records, content-addressed | `FileEvidenceStore`        |
-| `.auto-pi-lot/artifacts/<hex>`                        | Check logs, content-addressed                                               | `FileArtifactStore`        |
-| `.auto-pi-lot/sessions/run-<runId>/*.jsonl`           | Pi session transcripts, one per attempt                                     | Pi, via the session opener |
-| `.auto-pi-lot/run.lock`, `<journal>/.writer.lock`     | Workspace and journal ownership (PID, host, start time)                     | CLI lock                   |
-| `refs/auto-pi-lot/restore/<runId>` (git ref)          | A commit of the tree before the first attempt                               | `createRestorePoint`       |
+| Location                                                                   | Holds                                                                       | Written by                 |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------- | -------------------------- |
+| `auto-pi-lot.json`, `auto-pi-lot.plan.json`                                | Check profiles, policy, model; the plan                                     | `init`, then you           |
+| `.auto-pi-lot/journal/run-<runId>.jsonl`                                   | The append-only event log, the source of truth for a run                    | `FileJournalStore`         |
+| `.auto-pi-lot/evidence/run-<runId>/<kind>-<hex>.json`                      | Proposals, check and review receipts, acceptance records, content-addressed | `FileEvidenceStore`        |
+| `.auto-pi-lot/artifacts/<hex>`                                             | Check logs, content-addressed                                               | `FileArtifactStore`        |
+| `.auto-pi-lot/sessions/run-<runId>/*.jsonl`                                | Pi session transcripts, one per attempt                                     | Pi, via the session opener |
+| `.auto-pi-lot/run.lock`, `.git/auto-pi-lot.lock`, `<journal>/.writer.lock` | Workspace, checkout and journal ownership (PID, host, start time)           | CLI lock                   |
+| `refs/auto-pi-lot/restore/<encoded runId>` (git ref)                       | A commit of the tree before the first attempt                               | `createRestorePoint`       |
 
 Run IDs are encoded into file names by `encodeRunId`. The whole `.auto-pi-lot/` directory is
 excluded from the workspace fingerprint, so writing state never looks like a source change.
@@ -462,7 +465,7 @@ new code goes]
 | Command                  | An instruction the reducer hands to the host, such as "start this attempt". The reducer never carries it out.                                                |
 | Deterministic            | Always produces the same output for the same input; no model, no randomness.                                                                                 |
 | Effect                   | Anything that acts on the outside world: writing files, starting processes, calling a model.                                                                 |
-| Exact-source fingerprint | A hash identifying the exact contents of the working tree, used to tie evidence to a precise code version.                                                   |
+| Exact-source fingerprint | A hash of the content of every tracked or untracked file git does not ignore, used to tie evidence to a precise code version. File modes are not part of it. |
 | Fencing token            | A number that increases with each new attempt; messages carrying an old number are rejected.                                                                 |
 | Graph revision           | A numbered version of a plan's content. Revisions are never edited, only superseded.                                                                         |
 | Host                     | The non-AI program that drives the reducer, stores events and carries out commands.                                                                          |

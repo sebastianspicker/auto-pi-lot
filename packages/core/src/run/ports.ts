@@ -8,9 +8,13 @@ import type { RunVerificationResult } from "./execution.js";
 import type { RejectionRef } from "./state.js";
 import { FailureCategorySchema } from "./status.js";
 
-/** Checks the integrated workspace after all task evidence is accepted; cancellation must settle verify. */
+/**
+ * Checks the integrated workspace after all task evidence is accepted; cancellation must settle
+ * verify. `lastProposal` is the digest of the last journaled result: the tree must still be the
+ * one it recorded.
+ */
 export interface RunVerifier {
-  verify(runId: string): Promise<RunVerificationResult>;
+  verify(runId: string, lastProposal?: string): Promise<RunVerificationResult>;
   cancel(): void;
 }
 
@@ -50,12 +54,14 @@ export interface JournalStore {
  * idempotent: a record's id is `identifyEvidence`'s digest of its content, so storing the same
  * record twice is one record. Records are never updated or deleted by the host; an acceptance
  * that was later invalidated is a new record. `listForRun` returns every record of a run in a
- * stable order (by id), which is enough for the gate: a run's evidence is small.
+ * stable order (by id), which is enough for the gate: a run's evidence is small. It throws on a
+ * record it cannot read, unless `onUnreadable` is given: then it reports the id the file claims
+ * and goes on. Decisions use `readRunEvidence`, which knows when that is allowed.
  */
 export interface EvidenceStore {
   put(record: EvidenceRecord): Promise<string>;
   get(id: string): Promise<EvidenceRecord | null>;
-  listForRun(runId: string): Promise<readonly EvidenceRecord[]>;
+  listForRun(runId: string, onUnreadable?: (id: string, error: Error) => void): Promise<readonly EvidenceRecord[]>;
 }
 
 /**
@@ -79,7 +85,7 @@ export interface WorkerAssignment {
   readonly node: NodeSpec;
   /** Producer node ID -> the producer attempt this attempt consumes (decision 0005). */
   readonly consumes: Readonly<Record<string, string>>;
-  /** Consumed attempt ID -> the digest of its journaled proposal; the worker reads only that record. */
+  /** Attempt ID -> the digest of its journaled proposal, for the whole run; only what these lead to is evidence. */
   readonly proposalsByAttempt: Readonly<Record<string, string>>;
   /** The producers this node verifies: those reached through a `result_ready` edge, in edge order. */
   readonly verifies: readonly string[];
@@ -87,6 +93,8 @@ export interface WorkerAssignment {
   readonly producers: readonly NodeSpec[];
   /** The rejection this attempt repairs, with the receipts that caused it. */
   readonly repairOf: RejectionRef | null;
+  /** The node's previous attempt ended without a result; what it changed is still in the workspace. */
+  readonly afterUnfinished: boolean;
 }
 
 /**

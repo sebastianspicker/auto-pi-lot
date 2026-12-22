@@ -44,8 +44,8 @@ export const ResultProposalSchema = z
     /**
      * Workspace paths changed since the run's first attempt in this worker process, as of this
      * result (earlier attempts' edits included), relative to the workspace and `/`-separated:
-     * package manifests, npm config and test files first, each group sorted. Written by
-     * host-side worker code, never by the model; optional so stored proposals still load.
+     * changed or deleted tests and configuration first, then other changed files, then new ones.
+     * Written by host-side worker code, never by the model; optional so stored proposals still load.
      */
     changedPaths: z.array(z.string().min(1).max(4096)).max(500).optional(),
   })

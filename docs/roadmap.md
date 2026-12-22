@@ -15,7 +15,8 @@ Pi sessions from the command line.
   - AP-11, configured checks run by the host, workspace fingerprints, one workspace with
     serialised writers (decision 0011);
   - AP-12, check and review receipts and an evidence-based acceptance gate (decision 0010).
-- Not started: everything else. None of the 41 acceptance scenarios is formally verified yet.
+- Not started: everything else, apart from the `/graph` commands of the Pi extension, which drive the
+  command-line tool. None of the 41 acceptance scenarios is formally verified yet.
 
 The evidence recorded for the first three in-progress packages listed above predates a
 restructuring of the code and has to be reviewed again before their status can change.
@@ -35,11 +36,12 @@ This page only gives an overview. The authoritative sources are:
 - the [acceptance scenarios](acceptance-matrix.md), 41 numbered situations (AT-01 to AT-41)
   the finished system must be shown to handle. [Roadmap: intro]
 
-## Recent change: three packages instead of seven
+## Earlier change: three packages instead of seven
 
 In plan revision 3 the code was reorganised into three packages, as recorded in decision 0004:
 the former `contracts` and `engine` packages were merged into `core`, and the former
-`pi-adapter` and `pi-extension` packages were merged into `pi`. The [architecture page](architecture.md) describes the result. This is
+`pi-adapter` and `pi-extension` packages were merged into `pi`. Two packages have been added since,
+`host` (decision 0008) and `worker` (decision 0012). The [architecture page](architecture.md) describes the result. This is
 why the evidence for AP-01, AP-26 and AP-27 needs a fresh review: it describes the code
 before the reorganisation. [Roadmap: header, last paragraph]
 

@@ -11,6 +11,7 @@ export * from "./run/ports.js";
 export * from "./run/readiness.js";
 export * from "./run/replay.js";
 export * from "./run/report.js";
+export * from "./run/run-evidence.js";
 export * from "./run/state.js";
 export * from "./run/status.js";
 export * from "./session.js";

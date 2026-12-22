@@ -61,6 +61,8 @@ with the evidence tied to the exact tree it was about.
 6. **Graph lint follows.** A non-checker node without declared checks and without a verifying
    node is `unverified_producer`; a checker with declared checks or with more than one candidate
    is warned. The `run` command refuses such a graph for real workers unless told otherwise.
+   Since 2026-12-22 only a checker counts as a verifying node here, and a checker without a
+   `result_ready` input, one that is itself reviewed and a review that can be lost are warned too.
 
 Deliberate deviations from decision 0005:
 

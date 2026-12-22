@@ -1,7 +1,22 @@
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, unlink } from "node:fs/promises";
 import { hostname } from "node:os";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+
+import { git } from "./git.js";
+import { RUNTIME_DIR } from "./paths.js";
+
+/**
+ * What a process must hold before it edits or checks a workspace: the workspace's own lock and,
+ * in a git repository, one in the git directory, which every workspace of the checkout shares.
+ */
+export async function workspaceLocks(workspace: string): Promise<string[]> {
+  const gitDir = await git(workspace, ["rev-parse", "--absolute-git-dir"]);
+  return [
+    join(workspace, RUNTIME_DIR, "run.lock"),
+    ...(gitDir.ok ? [join(gitDir.stdout.trim(), "auto-pi-lot.lock")] : []),
+  ];
+}
 
 /** The "lock exists" message, with the owner the file records and whether that process is gone. */
 export async function lockMessage(file: string): Promise<string> {
@@ -33,13 +48,18 @@ export async function lockMessage(file: string): Promise<string> {
 
 /** Advisory ownership between CLI processes. Never steal a lock from a potentially live writer. */
 export async function acquireLock(file: string, workspace: string): Promise<() => Promise<void>> {
-  await mkdir(dirname(file), { recursive: true });
+  await mkdir(dirname(file), { recursive: true, mode: 0o700 });
   const owner = `${JSON.stringify({ token: randomUUID(), pid: process.pid, hostname: hostname(), workspace, startedAt: new Date().toISOString() })}\n`;
   let handle: Awaited<ReturnType<typeof open>>;
   try {
     handle = await open(file, "wx", 0o600);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      const reason = error instanceof Error ? error.message : String(error);
+      throw new Error(
+        `Cannot create the lock file ${file} (${reason}). Runs and checks need write access there, so that only one of them uses a checkout at a time.`,
+      );
+    }
     throw new Error(await lockMessage(file));
   }
   try {

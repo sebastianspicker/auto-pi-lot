@@ -274,8 +274,8 @@ test("the error message is trimmed and bounded to the schema's maximum length", 
   );
 });
 
-test("zero usage on a synthetic error or aborted message maps to unknown", () => {
-  for (const stopReason of ["error", "aborted"] as const) {
+test("zero usage maps to unknown, whatever ended the message: no call costs nothing", () => {
+  for (const stopReason of ["error", "aborted", "stop", "toolUse"] as const) {
     const mapped = createPiEventMapper()({ type: "message_end", message: assistantMessage({ stopReason }) });
     assert.deepEqual(mapped, [
       { type: "usage", qualification: "unknown", source: "turn" },
@@ -285,7 +285,7 @@ test("zero usage on a synthetic error or aborted message maps to unknown", () =>
   }
 });
 
-test("non-zero usage on an error message and zero usage on a normal stop stay reported", () => {
+test("non-zero usage on an error message stays reported", () => {
   const partial = createPiEventMapper()({
     type: "message_end",
     message: assistantMessage({
@@ -294,21 +294,6 @@ test("non-zero usage on an error message and zero usage on a normal stop stay re
     }),
   });
   assert.equal(partial[0]?.type === "usage" && partial[0].qualification, "reported");
-
-  const normal = createPiEventMapper()({ type: "message_end", message: assistantMessage({ stopReason: "stop" }) });
-  assert.deepEqual(normal, [
-    {
-      type: "usage",
-      qualification: "reported",
-      source: "turn",
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-    },
-    { type: "assistant_message", text: "", truncated: false },
-  ]);
-  assertAllParse(normal);
 });
 
 test("an unhandled SDK event maps to nothing", () => {

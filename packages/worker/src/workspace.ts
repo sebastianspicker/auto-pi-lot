@@ -61,6 +61,12 @@ export interface WorkspaceDeps {
   nowNs?: () => bigint;
 }
 
+/** Nothing is there: the path is gone, or a directory above it is a file now. */
+function isGone(error: unknown): boolean {
+  const { code } = error as NodeJS.ErrnoException;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
+
 /** git runs with the same allowlisted environment as a check, so no provider credential reaches it. */
 const defaultExecFile: ExecFileLike = (file, args) =>
   new Promise((resolve, reject) => {
@@ -68,7 +74,8 @@ const defaultExecFile: ExecFileLike = (file, args) =>
       encoding: "utf8" as const,
       maxBuffer: 256 * 1024 * 1024,
       timeout: 60_000,
-      env: buildCheckEnv(process.env),
+      // Its messages are matched below, so they must not be translated.
+      env: { ...buildCheckEnv(process.env), LC_ALL: "C" },
     };
     execFile(file, [...args], options, (error, stdout) => {
       if (error !== null) reject(error);
@@ -82,7 +89,7 @@ async function defaultLstat(absolutePath: string): Promise<FileKind> {
     if (stats.isSymbolicLink()) return "symlink";
     return stats.isFile() ? "file" : "other";
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return "missing";
+    if (isGone(error)) return "missing";
     throw error;
   }
 }
@@ -93,7 +100,7 @@ async function defaultStat(absolutePath: string): Promise<CacheStat | null> {
     if (!stats.isFile()) return null;
     return { dev: stats.dev, ino: stats.ino, size: stats.size, mtimeNs: stats.mtimeNs, ctimeNs: stats.ctimeNs };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (isGone(error)) return null;
     throw error;
   }
 }
@@ -154,7 +161,7 @@ export async function listWorkspaceFiles(root: string, run: ExecFileLike = defau
 }
 
 function isRuntimeState(entry: string): boolean {
-  const normalized = entry.replaceAll("\\", "/").replace(/^\.\//, "");
+  const normalized = (path.sep === "\\" ? entry.replaceAll("\\", "/") : entry).replace(/^\.\//, "");
   return normalized === RUNTIME_STATE_DIR || normalized.startsWith(`${RUNTIME_STATE_DIR}/`);
 }
 
@@ -163,7 +170,9 @@ function isRuntimeState(entry: string): boolean {
  * A file contributes `path\0sha256(content)\n`, a symlink `path\0symlink:<target>\n` (the link
  * target string, never followed) and a listed path that is gone `path\0deleted\n`. Also used by
  * scripts/source-fingerprint.ts. Paths under `.auto-pi-lot/` are dropped in both listing modes,
- * and any listed path that resolves outside `root` is skipped, so only files under the root are read.
+ * and any listed path that resolves outside `root` is skipped. What is not covered: file modes, files
+ * git ignores, and names that are not valid UTF-8 (recorded as deleted). A listed directory that is a
+ * link is read through it.
  * With `deps.cache`, a file's hash is reused when its dev, inode, size, mtime and ctime are unchanged
  * and both times are at least 2 s older than the moment it was hashed, so a file written in the
  * same instant it was hashed is always read again. The result is identical with or without a cache.

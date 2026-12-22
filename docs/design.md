@@ -43,10 +43,11 @@ code that exists today, see [architecture](architecture.md); for progress, see t
 
 ## Background
 
-Four packages exist today: `core` (the deterministic decision logic, independent of any
+Five packages exist today: `core` (the deterministic decision logic, independent of any
 model provider), `host` (the loop that journals each decision before acting on it, per
-decision 0008), `pi` (all code that uses the Pi software development kit, or SDK) and `cli`
-(the operator's entry point); the first three packages follow decision 0004. The
+decision 0008), `worker` (one attempt in a coding session, and the checks, per decision 0012),
+`pi` (all code that uses the Pi software development kit, or SDK) and `cli` (the operator's entry
+point); `core`, `pi` and `cli` follow decision 0004. The
 [architecture page](architecture.md) covers the current code, the enforced boundaries and
 where new code goes; this page does not repeat it. [Design: Background]
 
@@ -123,8 +124,10 @@ needed to prove the core workflow. [§1]
 
 ## 2. Package boundaries and code map
 
-The three existing packages hold all growing deterministic work. The list below says where
-new code goes; it is not a proposed future layout. Packages that act on the outside world
+`core`, `pi` and `cli` hold all growing deterministic work. The list below says where new code goes;
+it is not a proposed future layout. Two effect packages exist since: `host` (file journal, evidence
+stores and gate) and `worker` (an in-process session worker and the check runner); the
+[architecture page](architecture.md) describes them. Packages that act on the outside world
 (_effect_ packages) are created together with their first implementation, not declared ahead
 of anything that uses them. [§2]
 
@@ -134,7 +137,8 @@ of anything that uses them. [§2]
 | `pi`    | `session`, `map-event`, `extension`                                                                                                                                                                                           | Everything tied to the Pi SDK: the session adapter and the Pi extension entry point                                                                       |
 | `cli`   | `commands`, `composition`, `supervisor`, `ipc`, `inspection`                                                                                                                                                                  | Wiring the parts together, starting the local _supervisor_, and the operator's command-line tool                                                          |
 
-Future effect packages, each created with its first implementation:
+Planned effect code, each part created with its first implementation. The file stores in `host` and
+the in-process `worker` are interim forms of it:
 
 | Package   | First owner                                                                        | Responsible for                                                                                                                  |
 | --------- | ---------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -222,7 +226,7 @@ automatically treated as a replacement task. [§4]
 > **Note on a statement that is out of date.** The original says: "The scaffold currently
 > unlocks every edge only on `accepted`." That described the earlier scaffold. The current
 > reducer already supports both conditions, `result_ready` and `accepted`
-> [Architecture: What runs today; README: How it works]. The design requirement below is
+> [Architecture: What runs today]. The design requirement below is
 > unchanged.
 
 Unlocking every dependency only on acceptance does not work once verification is a real task
@@ -589,14 +593,15 @@ explain interrupted actions; deliver descendants' results exactly once; adapt to
 failure at a child's boundary; merge a candidate; and verify the final code, with budgets and
 permissions bounded throughout. [§14]
 
-The routine checks are `npm run check` and `npm run demo` until new commands exist. Commands
-for focused, fault and live tests are added and documented by the work packages that own them.
+The routine checks are `npm run check`, `npm run test:types`, `npm test`, `npm run sim` and
+`npm run demo`. Commands for focused, fault and live tests are added and documented by the work packages that own them.
 [§14]
 
 ## Limitations
 
-- Almost everything here is a target, not a feature. What exists today is plan checking, the
-  flat reducer and the Pi session adapter [Architecture: What runs today].
+- Much of this is a target, not a feature. What exists today is plan checking, the flat reducer, a
+  host with a file journal and an evidence gate, an in-process session worker with checks, the Pi
+  session adapter and the `/graph` commands [Architecture: What runs today].
 - The numbers in §6 (4 sessions, 24 tasks, 2 repair rounds, 2 re-plans) are suggested
   defaults, not tested or enforced values.
 - The storage backend is not chosen; §8 describes SQLite as the design's assumption, subject

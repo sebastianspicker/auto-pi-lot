@@ -12,7 +12,8 @@ import { encodeRunId, FileArtifactStore } from "@auto-pi-lot/host";
 
 import { demoGraphInput } from "../src/demo.js";
 import { runtimePaths } from "../src/paths.js";
-import { checkWorkspace, sanitizeLine } from "../src/run.js";
+import { checkWorkspace } from "../src/run.js";
+import { sanitizeLine } from "../src/terminal.js";
 
 const entry = fileURLToPath(new URL("../dist/index.js", import.meta.url));
 
@@ -360,7 +361,7 @@ test("init writes a config and a plan that pass the validators, and refuses to o
   );
   const result = run("init", "--workspace", workspace);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /auto-pi-lot run --worker pi --graph auto-pi-lot\.plan\.json/);
+  assert.match(result.stderr, /auto-pi-lot run --worker pi --workspace \S+ --graph \S+auto-pi-lot\.plan\.json/);
   const output = JSON.parse(result.stdout);
   assert.equal(output.mode, "init");
   assert.deepEqual(output.checks, ["test", "build"]);
@@ -529,4 +530,29 @@ test("artifact exits 0 without an EPIPE message when the reader closes stdout ea
   const code = await new Promise<number | null>((done) => child.on("close", done));
   assert.equal(code, 0, stderr);
   assert.equal(stderr, "");
+});
+
+test("init says what it could not use instead of leaving it out silently", async () => {
+  const workspace = await tempDir();
+  await writeFile(join(workspace, "package.json"), "{ not json");
+  await symlink(join(workspace, "elsewhere"), join(workspace, ".gitignore"));
+  const result = run("init", "--workspace", workspace);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /package\.json is not valid JSON.*no checks/);
+  assert.match(result.stderr, /\.gitignore is not a regular file.*add \.auto-pi-lot\/ to it/);
+});
+
+test("init in a directory with spaces gives ids without spaces and a command that works from here", async () => {
+  const workspace = join(await tempDir(), "My  Project (new)");
+  await mkdir(workspace);
+  const result = run("init", "--workspace", workspace);
+  assert.equal(result.status, 0, result.stderr);
+  const plan = JSON.parse(await readFile(join(workspace, "auto-pi-lot.plan.json"), "utf8"));
+  assert.equal(plan.id, "My-Project-new-plan");
+  assert.match(plan.runId, /^My-Project-new-\d{8}-\d{6}$/);
+  const real = await realpath(workspace);
+  assert.ok(
+    result.stderr.includes(`run --worker pi --workspace '${real}' --graph '${join(real, "auto-pi-lot.plan.json")}'`),
+    result.stderr,
+  );
 });

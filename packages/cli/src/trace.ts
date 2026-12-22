@@ -242,8 +242,9 @@ function runScenario(params: {
 }
 
 // ---------------------------------------------------------------------------------------
-// Scenario 1: happy-path. implement -> verify (result_ready) -> review (accepted), all the
-// way to a succeeded run, with implement's acceptance deferred until verify is accepted, using the same graph the `demo` command prints.
+// Scenario 1: happy-path. verify and review both check implement (result_ready), review after
+// verify (accepted), all the way to a succeeded run. implement's acceptance is deferred until both
+// are accepted. The graph is the one the `demo` command prints.
 // ---------------------------------------------------------------------------------------
 
 function happyPathScenario(): ScenarioTrace {
@@ -259,11 +260,11 @@ function happyPathScenario(): ScenarioTrace {
     dispatched("implement", "The host reports that implement's attempt has started."),
     proposed(
       "implement",
-      "implement proposes a result. It is now verifying: the host can't accept it until verify has an accepted result for this attempt, so the reducer asks for no decision yet. verify can start, bound to this attempt of implement.",
+      "implement proposes a result. It is now verifying: the host can't accept it until verify and review have accepted results for this attempt, so the reducer asks for no decision yet. verify can start, bound to this attempt of implement.",
     ),
     dispatched("verify", "verify's attempt starts. It checks implement's first attempt, which nobody has accepted."),
     {
-      note: "The host tries to accept implement's result and cites a check receipt. The reducer rejects it as verification_incomplete: the host can't accept implement before its verifier has accepted evidence.",
+      note: "The host tries to accept implement's result and cites a check receipt. The reducer rejects it as verification_incomplete: the host can't accept implement before both of its checkers have accepted evidence.",
       expect: "rejected",
       build: (ctx) => {
         const d = ctx.dispatchFor("implement");
@@ -272,29 +273,29 @@ function happyPathScenario(): ScenarioTrace {
     },
     proposed("verify", "verify proposes a result. The reducer asks the host to evaluate it."),
     {
-      note: "The host accepts verify's result and cites a receipt. Now the reducer asks for implement's acceptance, and it dispatches review, which needed verify accepted.",
+      note: "The host accepts verify's result and cites a receipt. Now the reducer dispatches review, which needed verify accepted. implement still waits for review.",
       expect: "applied",
       build: (ctx) => {
         const d = ctx.dispatchFor("verify");
         return ctx.acceptanceDecided("verify", d.attemptId, "accepted", ["check-verify-1"]);
       },
     },
+    dispatched("review", "review's attempt starts. It checks the same attempt of implement as verify did."),
+    proposed("review", "review proposes a result. The reducer asks the host to evaluate it."),
     {
-      note: "The host accepts implement's result, now that its verifier has accepted evidence.",
-      expect: "applied",
-      build: (ctx) => {
-        const d = ctx.dispatchFor("implement");
-        return ctx.acceptanceDecided("implement", d.attemptId, "accepted", ["check-implement-1"]);
-      },
-    },
-    dispatched("review", "review's attempt starts."),
-    proposed("review", "review proposes a result. Once the host decides on it, the run is over."),
-    {
-      note: "The host accepts review's result. All three tasks are accepted, so the run ends as succeeded.",
+      note: "The host accepts review's result. Both checkers of implement are accepted now, so the reducer asks for implement's acceptance.",
       expect: "applied",
       build: (ctx) => {
         const d = ctx.dispatchFor("review");
         return ctx.acceptanceDecided("review", d.attemptId, "accepted", ["review-review-1"]);
+      },
+    },
+    {
+      note: "The host accepts implement's result. All three tasks are accepted, so the run ends as succeeded.",
+      expect: "applied",
+      build: (ctx) => {
+        const d = ctx.dispatchFor("implement");
+        return ctx.acceptanceDecided("implement", d.attemptId, "accepted", ["check-implement-1"]);
       },
     },
   ];
@@ -303,7 +304,7 @@ function happyPathScenario(): ScenarioTrace {
     id: "happy-path",
     title: "Happy path: implement, verify, review",
     summary:
-      "Three tasks in a row. verify starts as soon as implement has a result, but implement can only be accepted after verify's result is. review waits until verify's result is accepted. An early attempt to accept implement is rejected.",
+      "One task and two checkers. verify starts as soon as implement has a result; review checks the same result once verify is accepted. implement can only be accepted after both. An early attempt to accept implement is rejected.",
     graph,
     policy,
     actions,

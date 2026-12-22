@@ -339,7 +339,7 @@ export class RunHost {
 
   /** The critical section: check, decide, persist, advance, then hand the commands off. */
   async #process(body: EventBody): Promise<SubmitResult> {
-    if (this.#failure !== null) throw this.#failure;
+    this.#assertAlive();
     try {
       const built = this.#buildEvent(body);
       // The event was never decided or stored; a bad submission is not a host failure.
@@ -353,6 +353,9 @@ export class RunHost {
         return { applied: false, reason: "rejected", rejection: decided.rejection };
       }
       await this.#ports.journal.append(event); // durable before anything else changes
+      // The host may have failed meanwhile. The event is on disk and a resume will settle it, but this
+      // host has given up its authority: its owner may already have stopped the workers.
+      this.#assertAlive();
       this.#state = decided.state;
       this.#events.push(event);
       this.#notify(event);
@@ -361,6 +364,21 @@ export class RunHost {
       return { applied: true, commands: decided.commands };
     } catch (error) {
       throw this.#fail(error);
+    }
+  }
+
+  #assertAlive(): void {
+    if (this.#failure !== null) throw this.#failure;
+  }
+
+  /**
+   * Resolves once no submitted event is still being decided or written. After a failure nothing
+   * new starts, so an owner that drains the host first can stop the workers and give up its locks.
+   */
+  async drain(): Promise<void> {
+    for (let tail = this.#tail; ; tail = this.#tail) {
+      await tail;
+      if (tail === this.#tail) return;
     }
   }
 
@@ -430,7 +448,10 @@ export class RunHost {
     const verifier = this.#ports.verifier;
     if (verifier === undefined) throw new Error("Final verification requires a verifier");
     if (this.#state.status === "cancelling") verifier.cancel();
-    const result = parseDto(RunVerificationResultSchema, await verifier.verify(this.#runId));
+    const result = parseDto(
+      RunVerificationResultSchema,
+      await verifier.verify(this.#runId, [...this.#proposalDigests.values()].at(-1)),
+    );
     if (!result.ok) throw new Error("Final verifier returned an invalid result");
     const applied = await this.submit({ type: "run_verified", result: result.value });
     if (!applied.applied) throw new Error("Final verification result was refused");
@@ -456,6 +477,7 @@ export class RunHost {
     if (graph === null || graph === undefined || node === undefined) {
       throw new Error(`Dispatched node ${command.nodeId} is not in the graph`);
     }
+    if (this.#failure !== null) return; // A failure while this task was waiting: nothing new starts.
     this.#started.add(attemptId);
     try {
       this.#ports.worker.start(
@@ -468,15 +490,11 @@ export class RunHost {
           fencingToken,
           node,
           consumes: command.consumes,
-          proposalsByAttempt: Object.fromEntries(
-            Object.values(command.consumes).flatMap((consumed) => {
-              const proposalDigest = this.#proposalDigests.get(consumed);
-              return proposalDigest === undefined ? [] : [[consumed, proposalDigest]];
-            }),
-          ),
+          proposalsByAttempt: Object.fromEntries(this.#proposalDigests),
           verifies: this.#verifiedBy(command.nodeId),
           producers: graph.nodes.filter((candidate) => Object.hasOwn(command.consumes, candidate.id)),
           repairOf: command.repairOf,
+          afterUnfinished: this.#afterUnfinished(command.nodeId, fencingToken),
         },
         (outcome) => {
           // A failed append is already recorded in `failure` by `submit`.
@@ -508,13 +526,36 @@ export class RunHost {
     if (this.#started.has(attemptId)) this.#ports.worker.cancel(attemptId);
   }
 
-  /** Asks the gate and reports its verdict as `acceptance_decided`. A gate error stops the host. */
+  /** Whether the last attempt of `nodeId` before the one with this token proposed no result. */
+  #afterUnfinished(nodeId: string, fencingToken: number): boolean {
+    let previous: { readonly id: string; readonly token: number } | null = null;
+    for (const [id, attempt] of Object.entries(this.#state.attempts)) {
+      if (attempt.nodeId !== nodeId || attempt.fencingToken >= fencingToken) continue;
+      if (previous === null || attempt.fencingToken > previous.token) previous = { id, token: attempt.fencingToken };
+    }
+    return previous !== null && !this.#proposalDigests.has(previous.id);
+  }
+
+  /** The attempts whose reviews a verdict on `nodeId` rests on. */
+  #reviewedBy(nodeId: string): string {
+    return (this.#state.graph?.edges ?? [])
+      .filter((edge) => edge.from === nodeId && edge.condition === "result_ready")
+      .map((edge) => this.#state.nodes[edge.to]?.activeAttemptId ?? "none")
+      .join();
+  }
+
+  /**
+   * Asks the gate and reports its verdict as `acceptance_decided`. A gate error stops the host. If
+   * a reviewing attempt was replaced while the gate was deciding, the reducer has withdrawn this
+   * request and asks again once the new reviews are in: the verdict is dropped.
+   */
   async #evaluate(nodeId: string, attemptId: string): Promise<void> {
     const node = this.#state.graph?.nodes.find((candidate) => candidate.id === nodeId);
     const proposalDigest = this.#proposalDigests.get(attemptId);
     if (node === undefined || proposalDigest === undefined) {
       throw new Error(`Cannot evaluate attempt ${attemptId}: no proposed result for node ${nodeId}`);
     }
+    const reviewedBy = this.#reviewedBy(nodeId);
     const answer: unknown = await this.#ports.gate.evaluate({
       runId: this.#runId,
       nodeId,
@@ -528,6 +569,7 @@ export class RunHost {
     });
     const verdict = parseDto(AcceptanceVerdictSchema, answer);
     if (!verdict.ok) throw new GateProtocolError(nodeId, attemptId, verdict.issues);
+    if (this.#reviewedBy(nodeId) !== reviewedBy) return;
     await this.submit({
       type: "acceptance_decided",
       nodeId,

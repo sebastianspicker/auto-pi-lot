@@ -43,15 +43,15 @@ import {
   ScriptedGate,
   ScriptedWorker,
 } from "@auto-pi-lot/host";
-import { createPiSessionOpener } from "@auto-pi-lot/pi";
-import { buildCheckEnv, checkDefinitionDigest, SessionWorker, WorkspaceVerifier } from "@auto-pi-lot/worker";
+import type { createPiSessionOpener } from "@auto-pi-lot/pi";
+import { buildCheckEnv, pinCheck, resolveLinks, SessionWorker, WorkspaceVerifier } from "@auto-pi-lot/worker";
 
 import { parseFlags, positiveInteger } from "./args.js";
 import { EMPTY_CONFIG, loadConfig } from "./config.js";
 import { demoGraphInput } from "./demo.js";
 import { type AttemptEvidence, summarizeEvidence } from "./evidence-summary.js";
-import { isGitWorkTree } from "./git.js";
-import { acquireRunLocks, lockMessage } from "./lock.js";
+import { ignoresNewFiles, isGitWorkTree, isIgnoredByGit } from "./git.js";
+import { acquireRunLocks, lockMessage, workspaceLocks } from "./lock.js";
 import { RUNTIME_DIR, runtimePaths, sessionDirFor } from "./paths.js";
 import {
   createRestorePoint,
@@ -59,6 +59,7 @@ import {
   type RestorePoint,
   removeActiveRestoreIndex,
   restoreHint,
+  usedRestorePoint,
 } from "./restore.js";
 import {
   attemptNodes,
@@ -68,6 +69,7 @@ import {
   summarizeEvent,
   summarizeNodes,
 } from "./summary.js";
+import { sanitizeLine } from "./terminal.js";
 import { printInvalidGraph, readJsonFile } from "./validate.js";
 
 export const RUN_USAGE =
@@ -275,17 +277,6 @@ function progressLine(event: JournalEvent, index: number, nodeOfAttempt: Map<str
   return parts.join(" ");
 }
 
-/** Control characters other than newline and tab are shown escaped, so a log line cannot drive the terminal. */
-export function sanitizeLine(line: string): string {
-  let out = "";
-  for (const char of line) {
-    const code = char.codePointAt(0) ?? 0;
-    const control = (code < 0x20 && code !== 0x0a && code !== 0x09) || (code >= 0x7f && code <= 0x9f);
-    out += control ? `\\x${code.toString(16).padStart(2, "0")}` : char;
-  }
-  return out;
-}
-
 /**
  * A workspace must be a directory, and never the file system root or the home directory. The
  * checks apply to the resolved path, so a symlinked workspace is accepted and judged by its target.
@@ -322,18 +313,12 @@ async function exists(path: string): Promise<boolean> {
 export async function pinChecks(workspace: string, checks: readonly CheckProfile[]): Promise<PinnedCheckProfile[]> {
   return Promise.all(
     checks.map(async (profile) => {
-      let definitionDigest: string | null;
+      const defaults = { cwd: profile.cwd ?? ".", timeoutMs: profile.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS };
       try {
-        definitionDigest = await checkDefinitionDigest(workspace, profile);
+        return await pinCheck(workspace, { ...profile, ...defaults });
       } catch (error) {
         throw new Error(`Cannot pin check ${profile.id}: ${error instanceof Error ? error.message : String(error)}`);
       }
-      return {
-        ...profile,
-        cwd: profile.cwd ?? ".",
-        timeoutMs: profile.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS,
-        ...(definitionDigest === null ? {} : { definitionDigest }),
-      };
     }),
   );
 }
@@ -402,7 +387,7 @@ export async function runRun(args: readonly string[]): Promise<number> {
   }
   const workspace = checkedWorkspace.workspace;
   const paths = runtimePaths(workspace, options.journalDir ?? undefined);
-  const journalRelative = relative(workspace, paths.journal);
+  const journalRelative = relative(workspace, await resolveLinks(paths.journal));
   if (
     usePi &&
     !isAbsolute(journalRelative) &&
@@ -445,7 +430,13 @@ export async function runRun(args: readonly string[]): Promise<number> {
     if (!plan.ok) return plan.code;
     graph = plan.graph;
   } else if (options.resume !== null) {
-    const stored = await journal.read(options.resume);
+    let stored: Awaited<ReturnType<FileJournalStore["read"]>>;
+    try {
+      stored = await journal.read(options.resume);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      return 2;
+    }
     if (stored.events.length === 0) {
       console.error(`No journal found for run ${options.resume}`);
       return 1;
@@ -546,7 +537,25 @@ export async function runRun(args: readonly string[]): Promise<number> {
     );
     return 1;
   }
-  const locks = [join(paths.journal, ".writer.lock"), ...(usePi ? [join(workspace, RUNTIME_DIR, "run.lock")] : [])];
+  if (usePi && !terminalResume && (await isIgnoredByGit(workspace))) {
+    console.error(
+      `${workspace} is ignored by git, so no change in it could be detected, reviewed or restored; use a workspace that git does not ignore`,
+    );
+    return 1;
+  }
+  if (usePi && !terminalResume && (await ignoresNewFiles(workspace))) {
+    console.error(
+      `warning: git ignores new files in ${workspace} unless a pattern allows them; ignored files are not reviewed, not in the source fingerprint and not in the restore point`,
+    );
+  }
+  if (usePi && !resumed && options.dryRun) {
+    const used = await usedRestorePoint(workspace, graph.runId);
+    if (used !== null) {
+      console.error(used);
+      return 1;
+    }
+  }
+  const locks = [join(paths.journal, ".writer.lock"), ...(usePi ? await workspaceLocks(workspace) : [])];
   // A dry run starts nothing, so it reports held locks; a real run fails on them in acquireRunLocks.
   const heldLocks: string[] = [];
   if (options.dryRun) {
@@ -598,7 +607,7 @@ export async function runRun(args: readonly string[]): Promise<number> {
       "SIMULATED: the fake worker fabricates outcomes for this run; no session runs, no check runs, nothing is edited",
     );
   }
-  const unlock = await acquireRunLocks(locks, workspace);
+  let unlock: (() => Promise<void>) | undefined;
   let sessionWorker: SessionWorker | undefined;
   let verifier: WorkspaceVerifier | undefined;
   let host: RunHost | undefined;
@@ -622,6 +631,9 @@ export async function runRun(args: readonly string[]): Promise<number> {
   process.on("SIGTERM", onSignal);
   process.on("SIGHUP", onSignal); // A closed terminal must not leave detached checks running.
   try {
+    // Taken with the handlers in place, so an interrupt at any moment still releases them.
+    unlock = await acquireRunLocks(locks, workspace);
+    if (interrupts > 0) return 130;
     const evidence: EvidenceStore = usePi ? new FileEvidenceStore(paths.evidence) : new MemoryEvidenceStore();
     const nodeOfAttempt = new Map<string, string>();
     let eventCount = 0;
@@ -651,7 +663,9 @@ export async function runRun(args: readonly string[]): Promise<number> {
             { route: execution.model },
           );
         } else {
-          opener = await createPiSessionOpener({
+          // Loaded here only: the Pi SDK takes seconds, and no other command needs it.
+          const pi = await import("@auto-pi-lot/pi");
+          opener = await pi.createPiSessionOpener({
             ...(model === undefined ? {} : { model }),
             thinkingLevel,
             sessionDir,
@@ -666,6 +680,11 @@ export async function runRun(args: readonly string[]): Promise<number> {
                 "warning: the working tree has uncommitted changes or untracked files; they are in the restore point, and the run edits on top of them",
               );
             }
+            if (restorePoint.unsaved.length > 0) {
+              console.error(
+                `warning: nested repositories are recorded only as their commit; uncommitted files in them are not in the restore point: ${restorePoint.unsaved.join(", ")}`,
+              );
+            }
             console.error(restoreHint(restorePoint, workspace));
             if (interrupts > 0) return 130;
           }
@@ -673,7 +692,7 @@ export async function runRun(args: readonly string[]): Promise<number> {
         }
       } catch (error) {
         console.error(error instanceof Error ? error.message : String(error));
-        return 1;
+        return interrupts > 0 ? 130 : 1; // Ctrl-C in a terminal also ends the git call it interrupts.
       }
       route = opener.route;
       execution ??= {
@@ -747,7 +766,8 @@ export async function runRun(args: readonly string[]): Promise<number> {
     const replayed = replay(stored.events);
     let records: Awaited<ReturnType<EvidenceStore["listForRun"]>>;
     try {
-      records = await evidence.listForRun(host.runId);
+      // Damaged files the run did not depend on were already reported by the gate.
+      records = await evidence.listForRun(host.runId, () => undefined);
     } catch (error) {
       console.error(error instanceof Error ? error.message : String(error));
       return 2;
@@ -791,10 +811,11 @@ export async function runRun(args: readonly string[]): Promise<number> {
     return finalStatus === "succeeded" ? 0 : 1;
   } finally {
     try {
+      await host?.drain();
       await sessionWorker?.shutdown();
       await verifier?.shutdown();
       if (restorePoint !== undefined && host === undefined) await dropUnusedRestorePoint(restorePoint, journal, runId);
-      await unlock();
+      await unlock?.();
     } finally {
       process.off("SIGINT", onSignal);
       process.off("SIGTERM", onSignal);

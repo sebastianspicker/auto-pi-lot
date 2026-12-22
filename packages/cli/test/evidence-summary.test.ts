@@ -126,3 +126,17 @@ test("a node id such as __proto__ becomes an own key and unplaced attempts are k
   assert.equal(Object.getPrototypeOf(summary), Object.prototype);
   assert.equal(summary[UNATTRIBUTED_NODE]?.[0]?.attemptId, "att-9");
 });
+
+test("the latest acceptance is the one decided last, not the one listed last", () => {
+  const p = proposal("implement", "att-1", { baseRevision: "a", resultRevision: "b" });
+  const c = check("att-1", "test");
+  const early = acceptance("implement", "att-1", "rejected", "2026-01-01T00:00:00.000Z", c.id);
+  const late = acceptance("implement", "att-1", "accepted", "2026-01-01T00:00:05.000Z", c.id);
+  for (const order of [
+    [early, late],
+    [late, early],
+  ]) {
+    const summary = summarizeEvidence([p, c, ...order], { nodeIds: ["implement"] });
+    assert.equal(summary.implement?.[0]?.acceptance?.decision, "accepted");
+  }
+});

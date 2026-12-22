@@ -33,6 +33,9 @@ verdict that does not match `AcceptanceVerdictSchema` is a host bug (`GateProtoc
 A failed append, a gate that throws or answers invalidly, or a journal that cannot be read
 stops the host: `host.failure` is set, `host.completion` rejects and no further event is
 accepted. Running workers are not cancelled by that; the host has no authority left to do so.
+No new worker starts either, even when its `attempt_dispatched` was being written at that moment.
+`host.drain()` resolves once nothing submitted is still being decided or written: the owner awaits
+it before it stops the workers and gives up the run's locks.
 `host.rejections` keeps the last 200 rejected events and `host.rejectedCount` the total.
 
 ## Ports
@@ -67,8 +70,9 @@ which lets a test stop a run mid-attempt and simulate a crash. The memory store 
   on a case-insensitive file system and the name is never a path or a reserved device name. Each
   line is one `{seq, digest, event}` record: `seq` is 1-based and contiguous, `digest` is core's
   canonical SHA-256 of the event. A record is at most `MAX_RECORD_BYTES` (1 MiB; an oversized event is rejected before dispatch). Every append is written completely and
-  fsynced before it resolves (the directory too when the file is new); files are created with
-  mode `0600` in a `0700` directory and are never opened through a symbolic link. Appends for one
+  fsynced before it resolves (the directory too at the first append of each store instance); files are created with
+  mode `0600` in a `0700` directory (when the store creates it) and are never opened through a symbolic link or a named pipe;
+  this holds for the file itself, not for a directory above it. Appends for one
   run are serialized within a store instance. The host never modifies a record it wrote; the only
   bytes it ever removes are an unreadable final fragment (next rule).
 - Torn-tail rule: a last line that is cut short (no trailing newline) is a torn write: `read` returns the complete records before it with
@@ -84,9 +88,9 @@ What the file store does not do:
   (bit rot, a torn write); anyone who can write the file can rewrite records with consistent
   digests. Local write access to the journal directory means the journal is trusted no further
   than that user.
-- It has no inter-process lock. Two store instances or two processes appending to the same run
-  will produce duplicate sequence numbers, which the reader then reports as corruption. Run one
-  host per run; the AP-04 storage decision will settle locking with the backend.
+- It has no inter-process lock. A store that finds the file changed since it last read or wrote it
+  refuses to append, but two processes appending at the same moment can still produce duplicate
+  sequence numbers, which the reader then reports as corruption. Run one host per run; the AP-04 storage decision will settle locking with the backend.
 
 The file store is interim until the AP-04 storage decision.
 
@@ -99,12 +103,15 @@ The file store is interim until the AP-04 storage decision.
   record id (`sha256:<hex>`) and the run id uses the same encoding as the journal. `put` validates
   the record with `EvidenceRecordSchema` and refuses one whose id is not the digest of its
   content; it is idempotent. Files are written atomically (temp file, fsync, rename), with mode
-  `0600` in `0700` directories, and are never opened through a symbolic link. `listForRun`
-  returns a run's records sorted by id. `get(id)` does not know the run, so it scans the `run-*`
+  `0600` in `0700` directories, and are never opened when the file itself is a symbolic link.
+  `listForRun` returns a run's records sorted by id. `get(id)` does not know the run, so it scans the `run-*`
   directories for `*-<hex>.json`: the index is the file names themselves, which is fine for the
   small evidence of a run and not meant for large stores. A file that is unreadable, invalid or
   whose id does not match its content throws `EvidenceCorruptError` with the path; it is never
-  skipped or overwritten.
+  overwritten. `listForRun(runId, onUnreadable)` reports such files instead and goes on; decisions
+  use it through `readRunEvidence` in core, which still throws when a journaled result names the
+  file, or needs one that is missing ([decision 0017](../../docs/decisions/0017-evidence-binding-and-check-pins.md)). A record
+  larger than `MAX_ARTIFACT_BYTES` is refused when it is written.
 - `FileArtifactStore(directory)` writes `<directory>/<hex>` atomically, refuses more than
   `MAX_ARTIFACT_BYTES` (16 MiB) and re-hashes on every `get`, throwing `EvidenceCorruptError` on a
   mismatch.
@@ -123,13 +130,13 @@ counts only records reachable from a proposal digest the host journaled
 `checkReceiptIds`, a review named in the reviewing attempt's proposal `outputArtifactIds`.
 
 - No proposal record for the proposal digest: rejected (a worker fault, not a host fault).
-- Checker roles (verifier, falsifier, reviewer): accepted when the attempt stored a review of the
-  candidate attempt it verifies (`consumes` of the `verifies` producers) that judges every
+- Checker roles (verifier, falsifier, reviewer): accepted when the attempt's own proposal names a
+  review of the exact journaled result it verifies (`consumes` of the `verifies` producers) that judges every
   acceptance criterion of that producer (`producers`) and no criterion is unclear. No such review, or an unclear one, is rejected so the reducer retries the checker. A
   failing verdict does not reject the checker; it rejects the producer.
 - Producer roles: every check profile the node requires needs a receipt for this attempt; the
-  latest one per profile counts, must have checked the proposal's `resultRevision` (when it has
-  one) and must have passed. Any anchored review bound to this candidate attempt and digest that
+  latest one per profile counts, must have checked the proposal's `resultRevision` (a proposal
+  without one is rejected) and must have passed. Any anchored review bound to this candidate attempt and digest that
   judges every criterion of the node and has a failing verdict rejects; one that skips a
   criterion is ignored. With no counted passing check and no counted passing review the result is
   rejected: an acceptance must cite a receipt.

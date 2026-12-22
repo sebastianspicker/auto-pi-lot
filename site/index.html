@@ -51,16 +51,18 @@
         <dl class="facts" id="facts"></dl>
 
         <figure class="graph-frame" aria-label="Task graph">
-          <div class="graph-scroll">
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll area must be reachable by keyboard -->
+          <section class="graph-scroll" tabindex="0" aria-label="Task graph, scrollable">
             <svg id="graph" role="img" aria-label="Task graph"><title>Task graph</title></svg>
-          </div>
+          </section>
           <figcaption class="legend" id="graph-legend"></figcaption>
         </figure>
 
         <figure class="matrix-frame" aria-label="State of every node and attempt after each event">
-          <div class="matrix-scroll">
+          <!-- biome-ignore lint/a11y/noNoninteractiveTabindex: a scroll area must be reachable by keyboard -->
+          <section class="matrix-scroll" tabindex="0" aria-label="State matrix, scrollable">
             <table class="matrix" id="matrix"></table>
-          </div>
+          </section>
           <figcaption class="legend" id="legend"></figcaption>
         </figure>
 
@@ -73,8 +75,8 @@
     <footer class="foot">
       <p id="provenance"></p>
       <p>
-        <kbd>←</kbd> <kbd>→</kbd> or <kbd>j</kbd> <kbd>k</kbd> move between events, <kbd>Home</kbd> <kbd>End</kbd> jump
-        to the first and last. A link points at one event, for example
+        <kbd>←</kbd> <kbd>→</kbd> move between events, <kbd>Home</kbd> <kbd>End</kbd> jump to the first and last. In the
+        trace, <kbd>k</kbd> <kbd>j</kbd> do the same as the arrows. A link points at one event, for example
         <a href="#retry-and-fencing/5">#retry-and-fencing/5</a>.
       </p>
       <p>

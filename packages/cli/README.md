@@ -76,7 +76,7 @@ Before any session is opened, it:
 
 Press Ctrl-C once to cancel the run (`cancel_requested`, "operator interrupt": sessions are
 aborted and a running check is killed). A second press signals running checks and exits 130
-without waiting, retaining ownership locks. SIGTERM follows the same cancellation path. If the
+without waiting, retaining ownership locks. SIGTERM and SIGHUP follow the same cancellation path. If the
 host itself stops (a corrupt store, a failed append), every running attempt is cancelled and the
 command exits 1 with the reason. Worker log lines have control characters escaped.
 
@@ -102,8 +102,10 @@ path relative to the repository root (`.` when they are the same) and, like any 
 overwrites edits made in that path after the run started. It does this through a temporary index
 inside the git directory, so HEAD, the index and the files stay as they are, and keeps the commit
 under `refs/auto-pi-lot/restore/<encoded runId, dots as %2e>`. The ref is printed on stderr,
-along with a warning when the tree was dirty, and reported as `restorePoint` (`ref`, `commit`,
-`root`, `dirty`). If the restore point cannot be created, the run exits 1 before any session
+along with a warning when the tree was dirty and one that names submodules and nested repositories
+(only their commit is recorded, not their files), and reported as `restorePoint` (`ref`, `commit`, `root`, `dirty`, `unsaved`). A workspace
+that git ignores is refused (exit 1): no change there would ever be seen. One in which git ignores
+new files, for example through a `.gitignore` of its own, gets a warning. If the restore point cannot be created, the run exits 1 before any session
 opens.
 
 **Progress.** Unless `--quiet`, stderr gets one line per applied event (`HH:MM:SS`, event type,
@@ -116,26 +118,30 @@ every rejection (`node <id> rejected: …`), for example a review that left a cr
 `resumed`, `graphFile` (null for the example), `tornTail`, `finalStatus`, `events` (summaries), `rejections`, `nodes`, `evidence`, `execution`, `verification`,
 `finalChecks` (final receipts with log IDs) and `replayMatches`.
 `evidence` maps each node id to its attempts: `{ attemptId, proposal?, checks, reviews,
-acceptance? }`, built from the evidence store (empty lists for the fake worker). Output is not
+acceptance? }`, built from the evidence store (empty lists for the fake worker). Receipts of the
+final checks belong to no node and are listed under `(unattributed)` as well as in `finalChecks`. Output is not
 deterministic (real clock, random ids); use `trace` for fixtures.
 
 **Exit codes.** 0: the run succeeded and the journal replays to the live state. 1: the run ended
 failed or cancelled, the arguments were wrong, the plan was invalid, had unknown checks or
-unaccepted lint warnings, Pi could not be set up, or a run id that already has a journal was
-started (use `--resume`, or `--run-id` for a new run). 2: the plan or configuration could not be
-read or is invalid, evidence is corrupt, or replay and live state disagree.
+unaccepted lint warnings, Pi could not be set up, a lock is held, or a run id that already has a
+journal was started (use `--resume`, or `--run-id` for a new run). 2: the plan file could not be
+read, the configuration could not be read or is invalid, the journal or evidence is corrupt, or
+replay and live state disagree. 130: interrupted before the run had started, or a second interrupt.
 
 **Preview.** `--dry-run` performs plan/config validation and checks for existing journals and
 ownership locks, then prints `mode: "preflight"`, the workspace, policy, tasks with effective
-timeouts, dependencies, check commands, warnings, and effects. No files, sessions, or processes
-are created. Model/credential readiness is explicitly `not_checked`; a null model
+timeouts, dependencies, check commands, warnings, and effects. No files or sessions are created;
+for `--worker pi` it asks `git` about the workspace, and starts no other process. Model/credential readiness is explicitly `not_checked`; a null model
 route means Pi will select its default during a real run; thinking defaults to `off`. Executable
 availability is not tested. Resume previews use the journal's policy and execution manifest and do not reconcile or write the journal.
 
-**Ownership.** Real runs hold `<workspace>/.auto-pi-lot/run.lock`; all runs hold
-`<journal>/.writer.lock`. Locks use exclusive file creation and are released after cleanup.
+**Ownership.** Real runs hold `<workspace>/.auto-pi-lot/run.lock` and, in a git checkout,
+`auto-pi-lot.lock` in its git directory, which covers every workspace of that checkout; all runs
+hold `<journal>/.writer.lock`. Locks use exclusive file creation and are released after cleanup.
 No stale lock is stolen automatically. After a crash or forced exit, inspect the owner metadata
-and confirm that its process and check descendants have stopped before removing the files.
+and confirm that its process, its checks and the commands its models started have stopped before
+removing the files.
 A Pi policy with concurrency greater than one is refused, including on resume. Use a new run
 with a serial policy when migrating an older concurrent journal.
 
@@ -157,7 +163,7 @@ Pi journals inside the workspace must live under `.auto-pi-lot` to avoid fingerp
 `auto-pi-lot check [--workspace <dir>] [--config <file>] [--profile <id>]` runs all configured
 checks, or one named profile, using the same runner as a session attempt. A configuration and
 at least one selected profile are required. No model or graph is involved. The command holds
-the workspace lock, responds to SIGINT/SIGTERM, and stores logs in the artifact store.
+the workspace locks of a real run, responds to SIGINT/SIGTERM, and stores logs in the artifact store.
 It prints `{ mode: "check", workspace, ok, cancelled, sourceDigest, sourceChanged, receipts }`.
 Exit 0 requires all checks to pass with unchanged source; failure, cancellation, or drift exits 1.
 Bad configuration exits 2. These are baseline receipts, not acceptance decisions or run journals.
@@ -170,11 +176,14 @@ Use `artifact <id>` to read a receipt's logs.
 naming the file). If the workspace `package.json` has scripts named `test`, `lint`, `typecheck`,
 `check` or `build`, the configuration gets one check profile each (`npm run <name>`, 10 minute
 timeout; data only, never run by `init`), otherwise `checks: []`. The plan has an `implement`
-node (naming those checks) feeding a `review` node, and a `runId` of `<dirname>-<yyyymmdd-hhmmss>`;
+node (naming those checks) feeding a `review` node, and a `runId` of `<dirname>-<yyyymmdd-hhmmss>`
+(with `-` for spaces and other special characters);
 a run id with a journal cannot be started twice, so start every further run of the same plan with
 `run --run-id <new id>` (or change the plan's `runId`). Prints
 `{ mode: "init", config, plan, checks }` (the two file paths and the check ids, and `gitignored`: whether `.auto-pi-lot/` was appended to `.gitignore`) and a hint on
-stderr. `--force` replaces regular files only, never a link. Exit 0, or 1 on bad arguments or an
+stderr. It warns on stderr when `package.json` cannot be read, so that no checks were added, and
+when `.gitignore` is not a regular file and the entry has to be added by hand. `--force` replaces
+regular files only, never a link. Exit 0, or 1 on bad arguments or an
 existing file.
 
 ## inspect
@@ -193,8 +202,9 @@ corrupt evidence.
 directory and prints `{ mode: "status", runs }`, newest activity first. Each run is `{ runId,
 status, startedAt, lastEventAt, nodeCount, eventCount, graphId, worker, verification }`; the run id is read from the
 first event, not the file name. A journal that cannot be read is reported in its own entry as
-`{ runId: <file name>, error }`. A missing or empty directory prints `runs: []`. Read-only. Exit 0
-(1 for bad arguments).
+`{ runId: <file name>, error }`, one that does not replay as `{ runId, error }`. A missing or empty
+directory prints `runs: []`. Read-only. Exit 0, 1 for bad arguments, 2 when the journal directory
+cannot be read.
 
 ## artifact
 

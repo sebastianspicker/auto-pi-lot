@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import fc from "fast-check";
 
-import { canonicalJson, topologicalOrder, validateGraph } from "../src/index.js";
+import { canonicalJson, type GraphSpec, topologicalOrder, validateGraph } from "../src/index.js";
 
 function buildGraphNodes(n: number) {
   return Array.from({ length: n }, (_, i) => ({
@@ -52,14 +52,79 @@ const acceptedDagArbitrary = dagArbitrary.map((graph) => ({
   edges: graph.edges.map((edge) => ({ ...edge, condition: "accepted" as const })),
 }));
 
-test("random forward-only DAGs report no issue other than a verifier waiting for acceptance", () => {
+/**
+ * An independent model of a run in which everything passes: repeat until nothing changes, letting
+ * a node have a result, or its acceptance, once what that needs has happened. True when every node
+ * ends up accepted.
+ */
+function canFinish(graph: Pick<GraphSpec, "nodes" | "edges">): boolean {
+  const happened = new Set<string>();
+  for (let before = -1; before !== happened.size; ) {
+    before = happened.size;
+    for (const { id } of graph.nodes) {
+      const inputs = graph.edges.filter((edge) => edge.to === id);
+      if (inputs.every((edge) => happened.has(`${edge.condition} ${edge.from}`))) happened.add(`result_ready ${id}`);
+      const verifiers = graph.edges.filter((edge) => edge.from === id && edge.condition === "result_ready");
+      if (happened.has(`result_ready ${id}`) && verifiers.every((edge) => happened.has(`accepted ${edge.to}`))) {
+        happened.add(`accepted ${id}`);
+      }
+    }
+  }
+  return graph.nodes.every(({ id }) => happened.has(`accepted ${id}`));
+}
+
+test("a random DAG is valid exactly when a run of it can finish", () => {
+  let refused = 0;
   fc.assert(
     fc.property(dagArbitrary, (graph) => {
       const result = validateGraph(graph);
-      if (!result.ok) {
-        assert.ok(result.issues.every((issue) => issue.code === "verifier_waits_for_acceptance"));
-      }
+      assert.equal(result.ok, canFinish(graph));
+      if (result.ok) return;
+      refused += 1;
+      assert.ok(result.issues.every((issue) => issue.code === "verifier_waits_for_acceptance"));
     }),
+    { numRuns: 500 },
+  );
+  assert.ok(refused > 0, "the generator also produces plans that would deadlock");
+});
+
+test("one defect planted anywhere in a valid graph is found and named", () => {
+  const defects: Record<string, (graph: GraphSpec, at: number) => GraphSpec> = {
+    duplicate_node: (graph, at) => ({
+      ...graph,
+      nodes: [...graph.nodes, graph.nodes[at % graph.nodes.length] as GraphSpec["nodes"][number]],
+    }),
+    unknown_edge_endpoint: (graph, at) => ({
+      ...graph,
+      edges: [...graph.edges, { from: `n${at % graph.nodes.length}`, to: "nowhere", condition: "accepted" }],
+    }),
+    self_edge: (graph, at) => {
+      const id = `n${at % graph.nodes.length}`;
+      return { ...graph, edges: [...graph.edges, { from: id, to: id, condition: "accepted" }] };
+    },
+    duplicate_edge: (graph) => {
+      const edge = graph.edges[0] ?? { from: "n0", to: "n1", condition: "accepted" as const };
+      const nodes = graph.nodes.length > 1 ? graph.nodes : buildGraphNodes(2);
+      return { ...graph, nodes, edges: [...graph.edges, edge, ...(graph.edges.length === 0 ? [edge] : [])] };
+    },
+    root_has_owner: (graph) => ({ ...graph, ownerNodeId: "n0" }),
+    child_missing_owner: (graph) => ({ ...graph, depth: 1 }),
+    delegation_beyond_depth: (graph, at) => ({
+      ...graph,
+      depth: 2,
+      ownerNodeId: "owner",
+      nodes: graph.nodes.map((node, index) =>
+        index === at % graph.nodes.length ? { ...node, limits: { ...node.limits, maxChildGraphs: 1 } } : node,
+      ),
+    }),
+  };
+  fc.assert(
+    fc.property(acceptedDagArbitrary, fc.constantFrom(...Object.keys(defects)), fc.nat(), (graph, code, at) => {
+      const result = validateGraph(defects[code]?.(graph, at));
+      assert.ok(!result.ok, code);
+      assert.deepEqual([...new Set(result.issues.map((issue) => issue.code))], [code]);
+    }),
+    { numRuns: 500 },
   );
 });
 

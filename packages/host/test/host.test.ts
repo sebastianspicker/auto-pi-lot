@@ -637,3 +637,208 @@ test("onEvent sees every applied event in order, and a throwing callback does no
   assert.equal(await host.completion, "succeeded");
   assert.deepEqual(seen, host.events);
 });
+
+/** Two independent tasks, one at a time: accepting the first and dispatching the second overlap. */
+const pairGraph: GraphSpec = {
+  ...demoGraph,
+  nodes: ["a", "b"].map((id) => ({ ...(demoGraph.nodes[0] as GraphSpec["nodes"][number]), id })),
+  edges: [],
+};
+const SERIAL: RunPolicy = { maxConcurrent: 1, maxAttemptsPerNode: 2 };
+
+test("no worker starts after the host failed, even when its dispatch was already being written", async () => {
+  const store = new MemoryJournalStore();
+  const worker = new ScriptedWorker();
+  let failGate: (error: Error) => void = () => undefined;
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let dispatches = 0;
+  const ports = makePorts(store, worker, new ScriptedGate(), counter());
+  const host = await RunHost.start(
+    {
+      ...ports,
+      journal: {
+        read: (runId) => store.read(runId),
+        async append(event) {
+          if (event.type === "attempt_dispatched") {
+            dispatches += 1;
+            if (dispatches === 2) {
+              failGate(new Error("disk full"));
+              await held;
+            }
+          }
+          await store.append(event);
+        },
+      },
+      gate: {
+        evaluate: () =>
+          new Promise((_, reject) => {
+            failGate = reject;
+          }),
+      },
+    },
+    pairGraph,
+    SERIAL,
+  );
+  await assert.rejects(host.completion, /disk full/);
+  const drained = host.drain();
+  let settled = false;
+  void drained.then(() => {
+    settled = true;
+  });
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(settled, false, "drain waits for the append in flight");
+  release();
+  await drained;
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(
+    worker.started.map((assignment) => assignment.nodeId),
+    ["a"],
+  );
+  assert.equal(dispatchedFor((await store.read(RUN_ID)).events, "b").length, 1, "the event itself is durable");
+  const known = Object.values(host.state.attempts).map((attempt) => attempt.nodeId);
+  assert.deepEqual(known, ["a"], "the failed host does not act on it any more");
+  const resumed = await RunHost.resume(ports, RUN_ID);
+  assert.equal(await resumed.completion, "succeeded");
+});
+
+/** The journal of a run that was cancelled while `implement` was running, as a crash leaves it. */
+async function cancelledMidAttempt(): Promise<{ store: MemoryJournalStore; nextId: () => string }> {
+  const store = new MemoryJournalStore();
+  const nextId = counter();
+  const silent: WorkerPort = { start() {}, cancel() {} };
+  const host = await RunHost.start(
+    { ...makePorts(store, new ScriptedWorker(), new ScriptedGate(), nextId), worker: silent },
+    demoGraph,
+    POLICY,
+  );
+  await until(() => host.state.nodes.implement?.execution === "running", "implement runs");
+  await host.cancel("operator");
+  assert.equal(host.state.status, "cancelling");
+  return { store, nextId };
+}
+
+test("a run that crashed while cancelling resumes to cancelled without starting anything", async () => {
+  const { store, nextId } = await cancelledMidAttempt();
+  const worker = new ScriptedWorker();
+  const host = await RunHost.resume(makePorts(store, worker, new ScriptedGate(), nextId), RUN_ID);
+  assert.equal(await host.completion, "cancelled");
+  assert.deepEqual(worker.started, []);
+});
+
+test("a journal with an event the reducer refuses is not resumed", async () => {
+  const { store, nextId } = await cancelledMidAttempt();
+  const last = store.appended.at(-1) as JournalEvent;
+  await store.append({ ...last, eventId: "evt-foreign" });
+  await assert.rejects(
+    RunHost.resume(makePorts(store, new ScriptedWorker(), new ScriptedGate(), nextId), RUN_ID),
+    /does not replay cleanly: evt-foreign/,
+  );
+});
+
+test("a verdict given for reviewers that have changed since is dropped, not applied", async () => {
+  const verified = (id: string) => ({ ...(demoGraph.nodes[0] as GraphSpec["nodes"][number]), id });
+  const graph: GraphSpec = {
+    ...demoGraph,
+    nodes: [verified("p"), verified("q"), { ...(demoGraph.nodes[2] as GraphSpec["nodes"][number]), id: "v" }],
+    edges: [
+      { from: "p", to: "v", condition: "result_ready" },
+      { from: "q", to: "v", condition: "result_ready" },
+    ],
+  };
+  const waiting: { nodeId: string; answer: (verdict: AcceptanceVerdict) => void }[] = [];
+  const ports = makePorts(new MemoryJournalStore(), new ScriptedWorker(), new ScriptedGate(), counter());
+  const host = await RunHost.start(
+    {
+      ...ports,
+      gate: {
+        evaluate: (request) =>
+          new Promise((answer) => {
+            waiting.push({ nodeId: request.nodeId, answer });
+          }),
+      },
+    },
+    graph,
+    { maxConcurrent: 3, maxAttemptsPerNode: 3 },
+  );
+  const next = async (nodeId: string) => {
+    await until(() => waiting.some((entry) => entry.nodeId === nodeId), `a request for ${nodeId}`);
+    return waiting.splice(
+      waiting.findIndex((entry) => entry.nodeId === nodeId),
+      1,
+    )[0] as (typeof waiting)[number];
+  };
+  const accepted: AcceptanceVerdict = { decision: "accepted", receiptIds: ["sha256:r"] };
+  (await next("v")).answer(accepted);
+  const stale = await next("p");
+  (await next("q")).answer({ decision: "rejected", receiptIds: [] });
+  (await next("v")).answer(accepted);
+  const current = await next("p");
+  stale.answer(accepted);
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.equal(host.state.nodes.p?.disposition, "verifying", "the stale verdict decided nothing");
+  current.answer({ decision: "rejected", receiptIds: [] });
+  await until(() => (host.state.nodes.p?.attemptCount ?? 0) === 2, "p is repaired");
+  await host.cancel("done");
+});
+
+test("a retry is told when the attempt before it left no result", async () => {
+  const worker = new ScriptedWorker();
+  const seen: [string, boolean][] = [];
+  const watching: WorkerPort = {
+    start(assignment, report) {
+      seen.push([assignment.nodeId, assignment.afterUnfinished]);
+      if (seen.length === 1) report({ type: "failed", category: "worker_crashed" });
+      else worker.start(assignment, report);
+    },
+    cancel: (attemptId) => worker.cancel(attemptId),
+  };
+  const ports = makePorts(new MemoryJournalStore(), worker, new ScriptedGate(), counter());
+  const host = await RunHost.start({ ...ports, worker: watching }, demoGraph, POLICY);
+  assert.equal(await host.completion, "succeeded");
+  assert.deepEqual(seen.slice(0, 2), [
+    ["implement", false],
+    ["implement", true],
+  ]);
+  assert.ok(seen.slice(2).every(([, unfinished]) => !unfinished));
+});
+
+test("no worker starts when the host fails just after a dispatch was written", async () => {
+  // The failure lands a varying number of microtasks after the append, so also between two checks.
+  for (let ticks = 0; ticks < 12; ticks++) {
+    const store = new MemoryJournalStore();
+    let failGate: (error: Error) => void = () => undefined;
+    let dispatches = 0;
+    const journal: HostPorts["journal"] = {
+      read: (runId) => store.read(runId),
+      append: async (event) => {
+        await store.append(event);
+        if (event.type !== "attempt_dispatched" || ++dispatches < 2) return;
+        failGate(new Error("gate broke"));
+        for (let tick = 0; tick < ticks; tick++) await null;
+      },
+    };
+    const scripted = new ScriptedWorker();
+    const late: string[] = [];
+    let host: RunHost | undefined;
+    const worker: WorkerPort = {
+      start: (assignment, report) => {
+        if (host !== undefined && host.failure !== null) late.push(assignment.nodeId);
+        scripted.start(assignment, report);
+      },
+      cancel: () => undefined,
+    };
+    const gate = {
+      evaluate: () =>
+        new Promise<never>((_resolve, reject) => {
+          failGate = reject;
+        }),
+    };
+    host = await RunHost.start({ journal, worker, gate }, pairGraph, SERIAL);
+    await assert.rejects(host.completion, /gate broke/);
+    await host.drain();
+    assert.deepEqual(late, [], `${ticks} microtasks`);
+  }
+});

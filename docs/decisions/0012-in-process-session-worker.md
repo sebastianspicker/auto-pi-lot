@@ -22,6 +22,8 @@ worker. A software engineer cannot use a harness that never calls a model.
    attempt: in-memory transcript, no extensions, skills or prompt templates, only the tool
    allowlist the worker asks for, the worker's system prompt instead of Pi's, SDK retries off,
    the repository's own context files still applied as data. Credentials stay in Pi's store.
+   (Until 2026-12-22 the SDK also added the user's global `AGENTS.md` and those of every directory
+   above the repository; only files inside the git repository are loaded now.)
 3. **Tool policy by role.** Planner, explorer and reviewer get `read`, `grep`, `find`, `ls`;
    verifier and falsifier add `bash`; implementer and integrator add `bash`, `edit`, `write`.
    The `bash` tool is not sandboxed: a worker that holds it has the operator's authority in the
@@ -55,5 +57,5 @@ worker. A software engineer cannot use a harness that never calls a model.
   the broker and IPC remain AP-08 work and will implement the same `WorkerPort`.
 - Final-payload admission (checking the exact request before it is sent, AP-09) is not
   implemented; the limits above are enforced after each event, so one oversized call can exceed
-  them before the abort lands. The README states this.
+  them before the abort lands. The worker README states this.
 - `cli` now depends on `pi`, `worker` and `host`; the import boundaries stay enforced.

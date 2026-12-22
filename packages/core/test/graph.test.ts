@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  digest,
   type GraphSpec,
   GraphSpecSchema,
   parseDto,
@@ -303,4 +304,63 @@ test("validates a deep chain of result_ready edges in linear time", () => {
 test("the falsifier role parses", () => {
   const falsifier = { ...graph, nodes: graph.nodes.map((node) => ({ ...node, role: "falsifier" as const })) };
   assert.equal(validateGraph(falsifier).ok, true);
+});
+
+test("a schemaVersion no JSON file can hold is an issue, not an exception", () => {
+  const circular: Record<string, unknown> = {};
+  circular.self = circular;
+  for (const schemaVersion of [2n, circular, Symbol("two"), () => 1]) {
+    const result = validateGraph({ schemaVersion, nodes: [], edges: [] });
+    assert.ok(!result.ok);
+    assert.ok(result.issues.some((issue) => issue.code === "unsupported_schema_version"));
+  }
+});
+
+test("a hopeless plan gets a readable number of issues and the count of the rest", () => {
+  const { nodes, edges, ...rest } = graph;
+  const shapeless = validateGraph({ ...rest, nodes: Array.from({ length: 5000 }, () => ({})), edges });
+  const edge = { from: nodes[0]?.id, to: "missing", condition: "accepted" };
+  const duplicated = validateGraph({ ...rest, nodes, edges: Array.from({ length: 130_000 }, () => edge) });
+  for (const result of [shapeless, duplicated]) {
+    assert.ok(!result.ok);
+    assert.equal(result.issues.length, 101);
+    assert.match(result.issues[100]?.message ?? "", /^\d+ more issues not listed$/);
+  }
+});
+
+test("an id with a broken character is refused: several would share one file name", () => {
+  const result = validateGraph({ ...graph, runId: "run-\ud800" });
+  assert.ok(!result.ok);
+  assert.deepEqual(result.issues[0]?.path, ["runId"]);
+});
+
+test("a validated graph can be hashed even when an optional key was given as undefined", () => {
+  const plain = validateGraph(graph);
+  const withUndefined = validateGraph({ ...graph, ownerNodeId: undefined });
+  assert.ok(plain.ok && withUndefined.ok);
+  assert.equal(digest(withUndefined.graph), digest(plain.graph));
+});
+
+test("a repeated edge is refused, whatever its condition", () => {
+  const first = graph.edges[0];
+  assert.ok(first);
+  for (const condition of ["result_ready", "accepted"] as const) {
+    const result = validateGraph({ ...graph, edges: [...graph.edges, { ...first, condition }] });
+    assert.ok(!result.ok);
+    const repeated = result.issues.filter((issue) => issue.code === "duplicate_edge");
+    assert.deepEqual(
+      repeated.map((issue) => issue.path),
+      [["edges", 2]],
+    );
+  }
+});
+
+test("ids are trimmed, not blank and at most 256 characters long", () => {
+  const withId = (id: string) => validateGraph({ ...graph, id });
+  const trimmed = withId("  plan  ");
+  assert.ok(trimmed.ok);
+  assert.equal(trimmed.graph.id, "plan");
+  assert.ok(withId("x".repeat(256)).ok);
+  assert.ok(!withId("x".repeat(257)).ok);
+  assert.ok(!withId("   ").ok);
 });

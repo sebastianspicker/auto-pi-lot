@@ -1,7 +1,8 @@
 # 0011 — One workspace per run; writers are serialised by the reducer
 
-Accepted 2026-10-08. Reader concurrency and real-worker defaults are superseded in the
-current implementation by [0013](0013-serial-evidence-and-run-ownership.md), pending review. Work packages: AP-11 (workspaces), AP-26 (reducer).
+Accepted 2026-10-08. Reader concurrency, real-worker defaults and the last sentence of item 3 are
+superseded in the current implementation by [0013](0013-serial-evidence-and-run-ownership.md),
+pending review: a non-writer that sees the tree change now fails with `effect_uncertain`. Work packages: AP-11 (workspaces), AP-26 (reducer).
 
 ## Context
 

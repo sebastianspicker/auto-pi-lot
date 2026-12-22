@@ -2,6 +2,8 @@
 
 Implemented 2026-10-08 at the maintainer's direction, with self-review and automated verification.
 Extends 0008 and 0010; replaces the current-configuration resume behavior described by 0012.
+Amended by [0017](0017-evidence-binding-and-check-pins.md): the final tree must be the one the last
+accepted result recorded.
 Work packages AP-08, AP-11, AP-12 and AP-27. Ledger qualification remains separate.
 
 ## Context

@@ -28,8 +28,12 @@ function isZeroUsage(usage: UsageLike): boolean {
   return usage.input === 0 && usage.output === 0 && usage.cacheRead === 0 && usage.cacheWrite === 0;
 }
 
+/**
+ * All zeros is no measurement: the SDK fills them in for a failed or aborted run and for an
+ * endpoint that reports no usage. Every real call has at least one input token.
+ */
 function mapUsage(usage: UsageLike | undefined, source: UsageSource): SessionEvent {
-  if (usage === undefined) {
+  if (usage === undefined || isZeroUsage(usage)) {
     return { type: "usage", qualification: "unknown", source };
   }
   return {
@@ -89,14 +93,6 @@ function mapAssistantText(message: AssistantRunMessage): SessionEvent {
   return { type: "assistant_message", text: text.slice(-MAX_ASSISTANT_TEXT_LENGTH), truncated: true };
 }
 
-function mapAssistantUsage(message: AssistantRunMessage): SessionEvent {
-  // The SDK synthesises a zero-usage message for a failed or aborted run; that is no measurement.
-  if ((message.stopReason === "error" || message.stopReason === "aborted") && isZeroUsage(message.usage)) {
-    return mapUsage(undefined, "turn");
-  }
-  return mapUsage(message.usage, "turn");
-}
-
 /**
  * Creates a stateful mapper from Pi SDK session events to provider-neutral session events.
  * `agent_end` can fire several times per prompt and may announce a retry that never happens
@@ -111,7 +107,7 @@ export function createPiEventMapper(): (event: AgentSessionEvent) => SessionEven
     switch (event.type) {
       case "message_end":
         if (event.message.role !== "assistant") return [];
-        return [mapAssistantUsage(event.message), mapAssistantText(event.message)];
+        return [mapUsage(event.message.usage, "turn"), mapAssistantText(event.message)];
       case "compaction_end":
         // Compaction summaries are themselves LLM calls; usage is optional per the SDK's
         // own declared `CompactionResult` type when the summary run didn't report it.

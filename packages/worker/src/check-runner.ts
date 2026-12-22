@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { glob, readFile, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 
 import {
@@ -46,6 +47,7 @@ const DEFAULT_MAX_LOG_BYTES = 262_144;
 const CLOSE_GRACE_MS = 1000;
 
 interface StreamLike {
+  destroy?(): unknown;
   on(event: "data", listener: (chunk: Buffer | string) => void): unknown;
 }
 
@@ -137,14 +139,15 @@ function lastCount(text: string, pattern: RegExp): number | null {
   return found;
 }
 
-/** Reads a node:test (`ℹ pass 3`) or TAP (`# pass 3`) summary from a log, or null when there is none. */
+/** Reads a node:test (`ℹ pass 3`) or TAP (`# pass 3`) summary from a log, or null when there is no usable one. */
 export function parseTestCount(log: string): TestCount | null {
   const count = (name: string): number | null => lastCount(log, new RegExp(`^(?:ℹ|#)\\s+${name}\\s+(\\d+)\\s*$`, "gm"));
   const passed = count("pass");
   const failed = count("fail");
   const skipped = count("skipped") ?? count("skip");
   if (passed === null && failed === null) return null;
-  return { passed: passed ?? 0, failed: failed ?? 0, skipped: skipped ?? 0 };
+  const counted = { passed: passed ?? 0, failed: failed ?? 0, skipped: skipped ?? 0 };
+  return Object.values(counted).every(Number.isSafeInteger) ? counted : null;
 }
 
 /** Keeps the last bytes of the combined output. */
@@ -179,15 +182,10 @@ class TailBuffer {
   }
 
   toBytes(): Buffer {
-    let bytes = Buffer.concat(this.#chunks);
-    let dropped = this.#dropped;
-    if (bytes.length > this.#limit) {
-      dropped += bytes.length - this.#limit;
-      bytes = bytes.subarray(bytes.length - this.#limit);
-    }
-    if (dropped === 0) return bytes;
+    const bytes = Buffer.concat(this.#chunks);
+    if (this.#dropped === 0) return bytes;
     return Buffer.concat([
-      Buffer.from(`[auto-pi-lot: log truncated, first ${dropped} bytes dropped]\n`, "utf8"),
+      Buffer.from(`[auto-pi-lot: log truncated, first ${this.#dropped} bytes dropped]\n`, "utf8"),
       bytes,
     ]);
   }
@@ -207,54 +205,165 @@ async function readOptional(file: string): Promise<string | null> {
   }
 }
 
+/** Whether `file` is a directory, also behind a link. */
+const isDirectory = async (file: string) => (await stat(file).catch(() => null))?.isDirectory() === true;
+
+/** `file` with every symbolic link resolved; the part that does not exist yet is kept as it is. */
+export async function resolveLinks(file: string): Promise<string> {
+  try {
+    return await realpath(file);
+  } catch {
+    const parent = path.dirname(file);
+    return parent === file ? file : path.join(await resolveLinks(parent), path.basename(file));
+  }
+}
+
+type JsonObject = Readonly<Record<string, unknown>>;
+
+function parseObject(json: string): JsonObject | null {
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject) : null;
+  } catch {
+    return null;
+  }
+}
+
+const field = (object: JsonObject | null, key: string): unknown =>
+  object !== null && Object.hasOwn(object, key) ? object[key] : null;
+
+interface NpmInputs {
+  /** Directory of the nearest package.json; null when there is none up to the root. */
+  readonly packageRoot: string | null;
+  readonly packageDir: string | null;
+  readonly packageJson: string | null;
+  readonly npmrc: readonly (readonly [string, string])[];
+  /** The nearest package.json at or above it that lists workspaces: npm finds them from inside a package too. */
+  readonly host: { readonly dir: string; readonly patterns: readonly string[] } | null;
+}
+
 /**
- * What npm reads when it runs a script from `cwd`: the nearest package.json at or above `cwd`
- * (npm walks up to it) and every .npmrc from `cwd` up to the workspace root. Directories are
- * relative to the root, so the result does not depend on where the workspace lives.
+ * What npm reads when it runs a script for `profile`: the nearest package.json at or above its
+ * directory (npm walks up to it) and every .npmrc from there up to the workspace root. npm starts
+ * in the real directory, so links are resolved first: a directory swapped for a link elsewhere
+ * would otherwise keep its old definition. Directories are relative to the root, so the result
+ * does not depend on where the workspace lives.
  */
-async function npmInputs(
-  root: string,
-  cwd: string,
-): Promise<{ packageDir: string | null; packageJson: string | null; npmrc: [string, string][] }> {
-  let packageDir: string | null = null;
+async function npmInputs(workspace: string, profile: CheckProfile): Promise<NpmInputs> {
+  const root = await resolveLinks(path.resolve(workspace));
+  let packageRoot: string | null = null;
   let packageJson: string | null = null;
   const npmrc: [string, string][] = [];
-  for (let dir = cwd; ; dir = path.dirname(dir)) {
-    if (packageJson === null) {
-      packageJson = await readOptional(path.join(dir, "package.json"));
-      if (packageJson !== null) packageDir = path.relative(root, dir);
+  let host: NpmInputs["host"] = null;
+  for (let dir = await resolveLinks(path.resolve(workspace, profile.cwd ?? ".")); ; dir = path.dirname(dir)) {
+    const json = await readOptional(path.join(dir, "package.json"));
+    if (json !== null && packageJson === null) {
+      packageJson = json;
+      packageRoot = dir;
     }
+    const patterns = workspacePatterns(parseObject(json ?? ""));
+    if (host === null && patterns.length > 0) host = { dir, patterns };
     const rc = await readOptional(path.join(dir, ".npmrc"));
     if (rc !== null) npmrc.push([path.relative(root, dir), rc]);
     if (dir === root || !isInsideRoot(root, dir, true) || path.dirname(dir) === dir) break;
   }
-  return { packageDir, packageJson, npmrc };
+  const packageDir = packageRoot === null ? null : path.relative(root, packageRoot);
+  return { packageRoot, packageDir, packageJson, npmrc, host };
+}
+
+/** npm's long option (or any abbreviation it accepts) or its environment form. */
+const WORKSPACES_OPTION = /--works|npm_config_works/i;
+/** The short form counts only in the same command as npm: `prettier -w` and `tsc -w` mean something else. */
+const SHORT_OPTION = /\bnpm\b(?:[^;&|"'\n]|"(?!\s)[^"]*"|'(?!\s)[^']*')*(?<![\w-])-ws?(?![\w-])/;
+const WORKSPACES_SETTING = /^\s*workspaces?(\[\])?\s*=/m;
+
+const usesWorkspaces = (command: string): boolean => WORKSPACES_OPTION.test(command) || SHORT_OPTION.test(command);
+
+/** The `workspaces` patterns of a manifest; npm also accepts `{ "packages": [...] }`. */
+function workspacePatterns(manifest: JsonObject | null): string[] {
+  const listed = field(manifest, "workspaces");
+  const patterns = Array.isArray(listed) ? listed : field(listed as JsonObject | null, "packages");
+  return Array.isArray(patterns) ? patterns.filter((pattern) => typeof pattern === "string") : [];
+}
+
+/**
+ * Directories `patterns` select below `hostDir`. Negations are ignored: pinning a package npm
+ * would skip costs nothing, missing one would leave its scripts open.
+ */
+async function workspacePackages(hostDir: string, patterns: readonly string[]): Promise<string[]> {
+  const found = new Set<string>();
+  for (const pattern of patterns) {
+    const [negations = ""] = /^!*/.exec(pattern) ?? [];
+    if (negations.length % 2 === 1) continue;
+    const directory = pattern.slice(negations.length).replace(/^\.?\/+/, "");
+    // The directories, not `<pattern>/package.json`: `glob` lists a link but does not look behind it.
+    for await (const entry of glob(directory.replace(/\/+$/, ""), {
+      cwd: hostDir,
+      withFileTypes: true,
+      exclude: (entry) => entry.name === "node_modules",
+    })) {
+      const full = path.resolve(entry.parentPath, entry.name);
+      if (!entry.isDirectory() && !(entry.isSymbolicLink() && (await isDirectory(full)))) continue;
+      if ((await readOptional(path.join(full, "package.json"))) === null) continue;
+      found.add(path.relative(hostDir, full).split(path.sep).join("/") || ".");
+    }
+  }
+  return [...found].sort();
 }
 
 /**
  * Fingerprints what an `npm` check can run: every script and the `config` block of the nearest
- * package.json (a script may call other scripts or read `$npm_package_config_*`) and every .npmrc
- * from the check's directory up to the workspace root. Dependencies and other fields are left out,
- * so a task may still add a package. Null for any command other than `npm` (decision 0016).
+ * package.json (a script may call other scripts or read `$npm_package_config_*`), every .npmrc
+ * from the check's directory up to the workspace root and, with `profile.workspaces`, where the
+ * workspaces are listed, the pinned patterns and each pinned package's name, scripts and config. Dependencies and other fields are
+ * left out, so a task may still add a dependency, or a package with its own pattern. Null for any
+ * command other than `npm` (decisions 0016 and 0017).
  */
-export async function checkDefinitionDigest(workspace: string, profile: CheckProfile): Promise<string | null> {
+export async function checkDefinitionDigest(workspace: string, profile: PinnedCheckProfile): Promise<string | null> {
   if (profile.command !== "npm") return null;
-  const root = path.resolve(workspace);
-  const { packageDir, packageJson, npmrc } = await npmInputs(root, path.resolve(root, profile.cwd ?? "."));
-  if (packageJson === null) return digest({ packageDir, scripts: null, config: null, npmrc });
-  let manifest: unknown;
-  try {
-    manifest = JSON.parse(packageJson);
-  } catch {
-    manifest = undefined;
-  }
-  if (typeof manifest !== "object" || manifest === null || Array.isArray(manifest)) {
+  const { packageRoot, packageDir, packageJson, npmrc, host } = await npmInputs(workspace, profile);
+  if (packageRoot === null || packageJson === null) return digest({ packageDir, scripts: null, config: null, npmrc });
+  const manifest = parseObject(packageJson);
+  if (manifest === null) {
     // Unparsable: any byte change must still be detected.
     return digest({ packageDir, rawPackageJson: createHash("sha256").update(packageJson).digest("hex"), npmrc });
   }
-  const field = (key: string): unknown =>
-    Object.hasOwn(manifest, key) ? (manifest as Record<string, unknown>)[key] : null;
-  return digest({ packageDir, scripts: field("scripts"), config: field("config"), npmrc });
+  const own = { packageDir, scripts: field(manifest, "scripts"), config: field(manifest, "config"), npmrc };
+  if (profile.workspaces === undefined) return digest(own);
+  const pinned = profile.workspaces;
+  // A new positive pattern only adds packages. Anything else (a negation, a removal, another order)
+  // can take one away from the check.
+  const patterns = (host?.patterns ?? []).filter(
+    (pattern) => pinned.patterns.includes(pattern) || pattern.startsWith("!"),
+  );
+  const hostDir = host?.dir ?? packageRoot;
+  const packages = [];
+  for (const name of pinned.packages) {
+    const member = parseObject((await readOptional(path.join(hostDir, name, "package.json"))) ?? "");
+    // The name too: `npm test -w a` must not find another package that took over the name.
+    packages.push([name, field(member, "name"), field(member, "scripts"), field(member, "config")]);
+  }
+  return digest({ ...own, listedIn: path.relative(packageRoot, hostDir), patterns, packages });
+}
+
+/** `profile` as a new run records it: an `npm` check is tied to what it runs now (decision 0016). */
+export async function pinCheck(workspace: string, profile: CheckProfile): Promise<PinnedCheckProfile> {
+  if (profile.command !== "npm") return profile;
+  const { packageRoot, packageJson, npmrc, host } = await npmInputs(workspace, profile);
+  const manifest = parseObject(packageJson ?? "");
+  const scripts = Object.values((field(manifest, "scripts") ?? {}) as JsonObject);
+  const reachesPackages =
+    [`npm ${profile.args.join(" ")}`, ...scripts].some((text) => typeof text === "string" && usesWorkspaces(text)) ||
+    npmrc.some(([, settings]) => WORKSPACES_SETTING.test(settings));
+  let pinned: PinnedCheckProfile = profile;
+  if (reachesPackages && host !== null) {
+    const packages = new Set(await workspacePackages(host.dir, host.patterns));
+    // From inside a package npm can also run the scripts of the package.json that lists the workspaces.
+    if (host.dir !== packageRoot) packages.add(".");
+    pinned = { ...profile, workspaces: { patterns: [...host.patterns], packages: [...packages].sort() } };
+  }
+  const definitionDigest = await checkDefinitionDigest(workspace, pinned);
+  return definitionDigest === null ? pinned : { ...pinned, definitionDigest };
 }
 
 /** Null when the pinned definition still matches; otherwise a (possibly empty) detail for the log. */
@@ -291,7 +400,7 @@ export async function runCheck(profile: PinnedCheckProfile, input: RunCheckInput
     finished = { outcome: "error", exitCode: null };
   } else if (changed !== null) {
     log.push(
-      `[auto-pi-lot: check not run: the package.json scripts or config, or an .npmrc, changed since the run started${changed}]\n`,
+      `[auto-pi-lot: check not run: the scripts, config, name or workspaces of a pinned package.json, or an .npmrc, changed since the run started${changed}]\n`,
     );
     finished = { outcome: "error", exitCode: null };
   } else if (input.signal?.aborted === true) {
@@ -368,6 +477,9 @@ function execute(profile: CheckProfile, context: ExecuteContext): Promise<Finish
       clearTimeout(grace);
       context.abort?.removeEventListener("abort", onAbort);
       killGroup();
+      // A descendant that left the process group may hold the pipes; it must not keep this process alive.
+      child.stdout?.destroy?.();
+      child.stderr?.destroy?.();
       resolve(result);
     };
     const settleAfterGrace = (result: Finished): void => {
@@ -394,7 +506,9 @@ function execute(profile: CheckProfile, context: ExecuteContext): Promise<Finish
     child.stdout?.on("data", (chunk) => log.push(chunk));
     child.stderr?.on("data", (chunk) => log.push(chunk));
     child.on("error", (error) => {
-      log.push(`[auto-pi-lot: spawn failed: ${error.message}]\n`);
+      // Node reports a missing directory as if the command were missing.
+      const where = existsSync(context.cwd) ? "" : `; the working directory ${context.cwd} does not exist`;
+      log.push(`[auto-pi-lot: spawn failed: ${error.message}${where}]\n`);
       settle({ outcome: "error", exitCode: null });
     });
     const result = (code: number | null): Finished => {
@@ -405,6 +519,7 @@ function execute(profile: CheckProfile, context: ExecuteContext): Promise<Finish
     };
     child.on("exit", (code) => {
       exit = result(code);
+      clearTimeout(timer); // It finished in time, however long its output stays open.
       // A successful parent can leave background writers behind. End their lifetime with the check.
       killGroup();
       settleAfterGrace(exit);

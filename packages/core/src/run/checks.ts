@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { isCheckerRole } from "../graph/spec.js";
 import type { ValidatedGraph } from "../graph/validate.js";
+import { MAX_ASSISTANT_TEXT_LENGTH } from "../session.js";
 import { IdSchema, SchemaVersionSchema, type ValidationIssue } from "../wire.js";
 import { RunPolicySchema } from "./events.js";
 import { type CheckProfile, CheckProfileSchema, ModelRouteSchema, ThinkingLevelSchema } from "./execution.js";
@@ -44,9 +45,13 @@ export const ProjectConfigSchema = z
   });
 export type ProjectConfig = z.infer<typeof ProjectConfigSchema>;
 
+/** A review quotes every criterion in one message; half of its room stays for the evidence. */
+const MAX_QUOTED_CRITERIA = MAX_ASSISTANT_TEXT_LENGTH / 2;
+
 /**
  * A producer that a checker verifies must stay within what one review can cover: at most
- * `MAX_REVIEW_VERDICTS` criteria of at most `MAX_REPORT_TEXT` characters each. Otherwise no
+ * `MAX_REVIEW_VERDICTS` criteria of at most `MAX_REPORT_TEXT` characters each, and at most
+ * `MAX_QUOTED_CRITERIA` characters together (as JSON, the way a review quotes them). Otherwise no
  * review report can ever be valid and every checker attempt ends `schema_invalid`. Checked when
  * a run is admitted and by `validate`, not in the graph schema, so stored journals keep replaying.
  */
@@ -63,6 +68,14 @@ export function validateReviewLimits(graph: ValidatedGraph): ValidationIssue[] {
         code: "review_limits",
         path: ["nodes", nodeIndex, "acceptanceCriteria"],
         message: `Node ${node.id} has ${node.acceptanceCriteria.length} acceptance criteria; one review can judge at most ${MAX_REVIEW_VERDICTS}`,
+      });
+    }
+    const quoted = JSON.stringify(node.acceptanceCriteria).length;
+    if (quoted > MAX_QUOTED_CRITERIA) {
+      issues.push({
+        code: "review_limits",
+        path: ["nodes", nodeIndex, "acceptanceCriteria"],
+        message: `The acceptance criteria of node ${node.id} have ${quoted} characters together; one review can quote at most ${MAX_QUOTED_CRITERIA}`,
       });
     }
     node.acceptanceCriteria.forEach((criterion, index) => {

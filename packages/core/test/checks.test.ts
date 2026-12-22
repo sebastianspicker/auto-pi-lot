@@ -75,3 +75,12 @@ test("definitionDigest is allowed in an execution manifest but not in project co
   const config = { schemaVersion: 1, checks: [{ ...profile, definitionDigest: "sha256:abc" }] };
   assert.ok(!parseDto(ProjectConfigSchema, config).ok);
 });
+
+test("criteria that one review message could not quote back are refused", () => {
+  const criteria = (count: number, length: number) =>
+    Array.from({ length: count }, (_, index) => `${index}`.padEnd(length, "x"));
+  assert.deepEqual(validateReviewLimits(graphWith(criteria(64, 500), true)), []);
+  const issues = validateReviewLimits(graphWith(criteria(33, 2000), true));
+  assert.equal(issues.length, 1);
+  assert.match(issues[0]?.message ?? "", /together/);
+});

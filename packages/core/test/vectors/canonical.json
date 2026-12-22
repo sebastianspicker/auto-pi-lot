@@ -68,5 +68,23 @@
     },
     "canonical": "{\"a\":[1,2,3],\"z\":{\"y\":{\"x\":1}}}",
     "digest": "sha256:93eea12ef43d5785b43b78f314fc16d12353453e86027887462fe68320b56791"
+  },
+  {
+    "name": "keys-by-code-unit",
+    "input": { "a": 1, "B": 2, "_": 3, "Z": 4, "\u00e9": 5, "\ud83d\ude00": 6, "\uff5e": 7 },
+    "canonical": "{\"B\":2,\"Z\":4,\"_\":3,\"a\":1,\"\u00e9\":5,\"\ud83d\ude00\":6,\"\uff5e\":7}",
+    "digest": "sha256:096c97000ca52bb5eeda4666f0b02f80c667a1596a6ceda27d2abde9a522968a"
+  },
+  {
+    "name": "number-forms",
+    "input": [1e21, 1e-7, 0.1, 100000000000000000000],
+    "canonical": "[1e+21,1e-7,0.1,100000000000000000000]",
+    "digest": "sha256:641cc1d036da21896cb69ff0a7f22672f64972c4eacd2a9e1b472fe309e6f683"
+  },
+  {
+    "name": "lone-surrogate",
+    "input": "\ud800",
+    "canonical": "\"\\ud800\"",
+    "digest": "sha256:8c0c59dd0d275aadcd462a5fe12eb352cbdfeaf961eae4f85a4660521df7d2f5"
   }
 ]

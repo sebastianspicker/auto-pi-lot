@@ -12,14 +12,16 @@ import { ReviewVerdictSchema } from "./evidence.js";
 export const MAX_REPORT_TEXT = 2000;
 /** Most verdicts one review may give: one per acceptance criterion of the candidate's producer. */
 export const MAX_REVIEW_VERDICTS = 64;
+/** Most claims, and most limitations, one report may list. */
+export const MAX_REPORT_ITEMS = 32;
 
 const shortText = z.string().trim().min(1).max(MAX_REPORT_TEXT);
 
 /** A producer's (planner, explorer, implementer, integrator) report about its own work. */
 export const WorkReportSchema = z.strictObject({
   summary: shortText,
-  claims: z.array(shortText).max(32),
-  limitations: z.array(shortText).max(32),
+  claims: z.array(shortText).max(MAX_REPORT_ITEMS),
+  limitations: z.array(shortText).max(MAX_REPORT_ITEMS),
 });
 
 /** A checker's (verifier, falsifier, reviewer) verdict per acceptance criterion of the producer. */
@@ -34,25 +36,28 @@ export const ReviewReportSchema = z.strictObject({
     )
     .min(1)
     .max(MAX_REVIEW_VERDICTS),
-  limitations: z.array(shortText).max(32),
+  limitations: z.array(shortText).max(MAX_REPORT_ITEMS),
 });
 
 /**
  * The producer's acceptance criteria that `review` has no verdict for (exact text after
- * trimming). The worker uses it on a report and the gate on a stored receipt, so both apply
- * the same rule (decision 0010, item 4).
+ * trimming, in Unicode form NFC: a model may write "\u00fc" for "u" plus a combining mark). The
+ * worker uses it on a report and the gate on a stored receipt, so both apply the same rule
+ * (decision 0010, item 4).
  */
 export function criteriaMissing(
   criteria: readonly string[],
   review: { readonly verdicts: readonly { readonly criterion: string }[] },
 ): string[] {
-  const judged = new Set(review.verdicts.map((verdict) => verdict.criterion.trim()));
-  return criteria.map((criterion) => criterion.trim()).filter((criterion) => !judged.has(criterion));
+  const same = (text: string) => text.trim().normalize("NFC");
+  const judged = new Set(review.verdicts.map((verdict) => same(verdict.criterion)));
+  return criteria.map((criterion) => criterion.trim()).filter((criterion) => !judged.has(same(criterion)));
 }
 
 /**
  * Finds the last fenced ```json block in a message and returns its parsed value, or `null` when
- * there is none or it is not JSON. Pure; never throws. The caller validates the value against
+ * there is none, it is not JSON, or anything after it starts another block without completing one:
+ * the earlier block may be a draft that the later one was correcting. Pure; never throws. The caller validates the value against
  * `WorkReportSchema` or `ReviewReportSchema`.
  */
 export function extractJsonBlock(text: string): unknown {
@@ -63,25 +68,18 @@ export function extractJsonBlock(text: string): unknown {
     if (marker === -1) break;
     let start = marker + 7;
     let newline = -1;
-    let previousNewline = -1;
     while (start < text.length && reportWhitespace(text[start])) {
-      if (text[start] === "\n") {
-        previousNewline = newline;
-        newline = start;
-      }
+      if (text[start] === "\n") newline = start;
       start++;
     }
     if (newline === -1) {
+      last = null;
       cursor = start;
       continue;
     }
     const bodyStart = newline + 1;
     const closing = closingJsonFence(text, bodyStart);
-    if (closing === undefined) {
-      // The old greedy opener can fall back to an earlier blank line for an empty block.
-      if (previousNewline !== -1 && text.startsWith("```", start)) return null;
-      break;
-    }
+    if (closing === undefined) return null;
     last = text.slice(bodyStart, closing.bodyEnd);
     cursor = closing.fenceEnd;
   }
@@ -103,7 +101,8 @@ function closingJsonFence(text: string, bodyStart: number): { bodyEnd: number; f
       whitespaceStart--;
       if (text[whitespaceStart] === "\n") newline = whitespaceStart;
     }
-    if (newline !== -1) return { bodyEnd: newline, fenceEnd: fence + 3 };
+    // Another opening marker does not close a block that was left open.
+    if (newline !== -1 && !text.startsWith("json", fence + 3)) return { bodyEnd: newline, fenceEnd: fence + 3 };
     fence = text.indexOf("```", fence + 3);
   }
   return undefined;

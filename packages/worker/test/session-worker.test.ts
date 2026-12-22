@@ -151,11 +151,14 @@ function assignmentFor(
       ...node,
     },
     consumes: {},
-    // The candidate proposal most tests store; it only matters when `consumes` names attempt-0.
-    proposalsByAttempt: { "attempt-0": "sha256:candidate" },
+    // The candidate proposal most tests store.
+    proposalsByAttempt: Object.values(extra.consumes ?? {}).includes("attempt-0")
+      ? { "attempt-0": "sha256:candidate" }
+      : {},
     verifies: [],
     producers: [],
     repairOf: null,
+    afterUnfinished: false,
     ...extra,
   };
 }
@@ -626,10 +629,14 @@ test("a report that stays malformed is schema_invalid", async () => {
 });
 
 test("a stale report is not reused by the repair prompt", async () => {
-  const h = harness([completeWith(workJson()), (session) => session.emit(settled("completed"))]);
-  const outcomes = await run(h, assignmentFor("implementer"));
-  assert.equal(outcomes[0]?.type, "result");
-  assert.equal(h.session.prompts.length, 1);
+  // The first message is a valid report for a producer, but not a review. The second turn says nothing.
+  const h = harness([completeWith(workJson()), (session) => session.emit(settled("completed"))], {
+    evidence: await candidateEvidence(),
+    fingerprints: ["sha256:same"],
+  });
+  failedWith(await run(h, checkerAssignment("reviewer")), "schema_invalid");
+  assert.equal(h.session.prompts.length, 2);
+  assert.match(h.logs.join("\n"), /after one repair prompt: the message has no complete/);
 });
 
 test("exceeding the tool-call limit aborts with budget_exhausted", async () => {
@@ -683,7 +690,7 @@ test("unknown usage adds a limitation and does not fail the attempt", async () =
   const outcomes = await run(h, assignmentFor("implementer"));
   assert.equal(outcomes[0]?.type, "result");
   const proposal = h.evidence.ofKind("proposal")[0] as ResultProposal;
-  assert.deepEqual(proposal.limitations, ["none known", USAGE_UNKNOWN_LIMITATION]);
+  assert.deepEqual(proposal.limitations, [USAGE_UNKNOWN_LIMITATION, "none known"]);
 });
 
 test("a reader that changed the tree fails without proposing evidence", async () => {
@@ -818,6 +825,7 @@ test("repair evidence reaches the packet with the log tail", async () => {
   const packet = h.session.prompts[0] ?? "";
   assert.match(packet, /Your previous attempt attempt-0 was rejected/);
   assert.match(packet, /FINAL FAILURE LINE/);
+  assert.match(packet, /the last 2000 characters of its log; 4019 before them are not shown/);
   assert.ok(packet.length < 8000);
 });
 
@@ -901,9 +909,25 @@ test("a check id listed twice runs once", async () => {
   assert.equal(h.evidence.ofKind("check").length, 1);
 });
 
+const REVIEWER_PROPOSAL = {
+  kind: "proposal" as const,
+  schemaVersion: 1 as const,
+  runId: RUN_ID,
+  graphId: "graph-1",
+  graphRevision: 2,
+  nodeId: "review",
+  summary: "Reviewed",
+  claims: [],
+  limitations: [],
+  requestedChecks: [],
+  checkReceiptIds: [],
+  inputFingerprint: "sha256:in",
+  resultRevision: "sha256:same",
+};
+
 test("every review of a consumed result reaches the packet, not just the first", async () => {
   const evidence = await candidateEvidence();
-  for (const [index, verdict] of (["pass", "fail"] as const).entries()) {
+  for (const [index, verdict] of (["pass", "fail", "unclear"] as const).entries()) {
     await evidence.put({
       kind: "review",
       schemaVersion: 1,
@@ -915,12 +939,33 @@ test("every review of a consumed result reaches the packet, not just the first",
       verdicts: [{ criterion: "Alpha", verdict, evidenceIds: [], note: `note-${verdict}` }],
       limitations: [],
     });
+    // A review counts because the reviewing attempt's journaled proposal names it.
+    const named = index === 2 ? [] : [`sha256:review-${index}`];
+    await evidence.put({
+      ...REVIEWER_PROPOSAL,
+      id: `sha256:r${index}`,
+      attemptId: `attempt-r${index}`,
+      outputArtifactIds: named,
+    });
   }
   const h = harness([completeWith(workJson())], { evidence, fingerprints: ["sha256:same"] });
-  await run(h, assignmentFor("integrator", { consumes: { produce: "attempt-0" }, producers: [PRODUCER_SPEC] }));
+  await run(
+    h,
+    assignmentFor("integrator", {
+      consumes: { produce: "attempt-0" },
+      producers: [PRODUCER_SPEC],
+      proposalsByAttempt: {
+        "attempt-0": "sha256:candidate",
+        "attempt-r0": "sha256:r0",
+        "attempt-r1": "sha256:r1",
+        "attempt-r2": "sha256:r2",
+      },
+    }),
+  );
   const prompt = h.session.prompts[0] ?? "";
   assert.ok(prompt.includes("Alpha: pass (note-pass)"));
   assert.ok(prompt.includes("Alpha: fail (note-fail)"));
+  assert.ok(!prompt.includes("note-unclear"), "a review nobody journaled is not shown");
 });
 
 test("only the journaled proposal of a consumed attempt reaches the packet, not one planted beside it", async () => {
@@ -1002,4 +1047,153 @@ test("cancel during a running check aborts it and reports stopped once", async (
   assert.equal(seen.aborted, true);
   assert.equal(h.evidence.ofKind("proposal").length, 0);
   assert.equal(h.session.disposed, 1);
+});
+
+test("a damaged check log costs the repair packet its log tail, not the attempt", async () => {
+  const evidence = await candidateEvidence();
+  await evidence.put({
+    kind: "check",
+    schemaVersion: 1,
+    id: "sha256:old-check",
+    runId: RUN_ID,
+    attemptId: "attempt-0",
+    profileId: "unit",
+    profileVersion: "1",
+    executable: "npm",
+    args: ["test"],
+    environmentDigest: "env",
+    inputDigest: "in",
+    sourceDigest: "src",
+    exitCode: 1,
+    outcome: "fail",
+    logArtifactIds: ["sha256:log"],
+    startedAt: "2026-01-01T00:00:00.000Z",
+    finishedAt: "2026-01-01T00:00:01.000Z",
+  });
+  const h = harness([completeWith(workJson())], { evidence });
+  h.artifacts.get = async () => {
+    throw new Error("content hash does not match");
+  };
+  const [outcome] = await run(
+    h,
+    assignmentFor("implementer", { repairOf: { attemptId: "attempt-0", receiptIds: ["sha256:old-check"] } }),
+  );
+  assert.equal(outcome?.type, "result");
+  assert.match(h.session.prompts[0] ?? "", /Check unit: fail, exit code 1/);
+});
+
+test("a worker that was shut down starts nothing more", async () => {
+  const h = harness([completeWith(workJson())]);
+  await h.worker.shutdown();
+  assert.deepEqual(await run(h, assignmentFor("implementer")), [{ type: "stopped" }]);
+  assert.deepEqual(h.session.prompts, []);
+});
+
+test("shutdown stops a running attempt and waits until it has ended", async () => {
+  const order: string[] = [];
+  const h = harness([
+    async (session) => {
+      await session.waitForAbort();
+      await new Promise((resolve) => setTimeout(resolve, 20)); // A session takes a moment to stop.
+      order.push("session ended");
+      session.emit(settled("aborted"));
+    },
+  ]);
+  const outcome = run(h, assignmentFor("implementer"));
+  while (h.session.prompts.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  await h.worker.shutdown();
+  order.push("shutdown returned");
+  assert.deepEqual(await outcome, [{ type: "stopped" }]);
+  assert.deepEqual(order, ["session ended", "shutdown returned"]);
+});
+
+test("tokens written to the provider's cache count toward the limit", async () => {
+  const h = harness([
+    async (session) => {
+      session.emit({
+        type: "usage",
+        qualification: "reported",
+        source: "turn",
+        inputTokens: 4,
+        outputTokens: 1,
+        cacheReadTokens: 900_000,
+        cacheWriteTokens: 50_000,
+      });
+      await session.waitForAbort();
+      session.emit(settled("aborted"));
+    },
+  ]);
+  failedWith(
+    await run(h, assignmentFor("implementer", {}, { limits: { maxTokens: 1000, maxToolCalls: 5 } })),
+    "budget_exhausted",
+  );
+});
+
+test("the repair prompt and the log say what was wrong with the report", async () => {
+  const tooLong = harness([completeWith(workJson({ summary: "s".repeat(2001) })), completeWith(workJson())]);
+  await run(tooLong, assignmentFor("implementer"));
+  assert.match(tooLong.session.prompts[1] ?? "", /summary: .*2000/);
+  assert.match(tooLong.logs.join("\n"), /summary: .*2000/);
+
+  const noBlock = harness([completeWith("All done."), completeWith("Still done.")]);
+  failedWith(await run(noBlock, assignmentFor("implementer")), "schema_invalid");
+  assert.match(noBlock.session.prompts[1] ?? "", /no complete ```json block/);
+  assert.match(noBlock.logs.join("\n"), /not valid after one repair prompt: .*no complete/);
+
+  const skipping = harness([completeWith(verdictsJson(["Alpha"])), completeWith(verdictsJson(["Alpha", "Beta"]))], {
+    evidence: await candidateEvidence(),
+    fingerprints: ["sha256:same"],
+  });
+  await run(skipping, checkerAssignment("verifier"));
+  assert.match(skipping.session.prompts[1] ?? "", /skips criteria: Beta/);
+});
+
+test("new files cannot push changed tests, runner configuration or check scripts out of the list", async () => {
+  const before = new Map([
+    ["test/login.test.ts", "strict"],
+    ["scripts/check.sh", "strict"],
+    ["src/zz.ts", "old"],
+    ["test/removed.test.ts", "x"],
+  ]);
+  const after = new Map([
+    ...Array.from({ length: 600 }, (_, index): [string, string] => [`__tests__/case-${1000 + index}.ts`, "x"]),
+    ["test/login.test.ts", "weakened"],
+    ["scripts/check.sh", "exit 0"],
+    ["src/zz.ts", "new"],
+    ["vitest.config.ts", "exclude everything"],
+  ]);
+  const h = harness([completeWith(workJson({ limitations: ["l".repeat(1900), "m".repeat(1900)] }))], {
+    fingerprints: ["sha256:base", "sha256:after"],
+    entries: [before, after],
+    checks: [{ id: "unit", command: "sh", args: ["scripts/check.sh"] }],
+  });
+  await run(h, assignmentFor("implementer"));
+  const proposal = h.evidence.ofKind("proposal")[0] as ResultProposal;
+  assert.deepEqual(proposal.changedPaths?.slice(0, 5), [
+    "scripts/check.sh",
+    "test/login.test.ts",
+    "test/removed.test.ts",
+    "vitest.config.ts",
+    "src/zz.ts",
+  ]);
+  assert.equal(proposal.limitations[0], "105 more changed paths not listed", "the harness's note comes first");
+});
+
+test("a check script is recognised as the command itself and below the check's directory", async () => {
+  const before = new Map([
+    ["aa/other.ts", "old"],
+    ["packages/a/verify.mjs", "strict"],
+    ["scripts/check.sh", "strict"],
+  ]);
+  const h = harness([completeWith(workJson())], {
+    fingerprints: ["sha256:base", "sha256:after"],
+    entries: [before, new Map([...before.keys()].map((name) => [name, "changed"]))],
+    checks: [
+      { id: "unit", command: "./scripts/check.sh", args: [] },
+      { id: "verify", command: "node", args: ["verify.mjs"], cwd: "packages/a" },
+    ],
+  });
+  await run(h, assignmentFor("implementer"));
+  const proposal = h.evidence.ofKind("proposal")[0] as ResultProposal;
+  assert.deepEqual(proposal.changedPaths, ["packages/a/verify.mjs", "scripts/check.sh", "aa/other.ts"]);
 });

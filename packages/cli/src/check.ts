@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 
 import type { CheckReceipt } from "@auto-pi-lot/core";
 import { FileArtifactStore } from "@auto-pi-lot/host";
@@ -7,8 +7,8 @@ import { createFingerprintCache, fingerprintWorkspace, runCheck } from "@auto-pi
 
 import { parseFlags } from "./args.js";
 import { loadConfig } from "./config.js";
-import { acquireRunLocks } from "./lock.js";
-import { RUNTIME_DIR, runtimePaths } from "./paths.js";
+import { acquireRunLocks, workspaceLocks } from "./lock.js";
+import { runtimePaths } from "./paths.js";
 import { checkWorkspace } from "./run.js";
 
 export const CHECK_USAGE = "Usage: auto-pi-lot check [--workspace <dir>] [--config <file>] [--profile <id>]";
@@ -44,13 +44,15 @@ export async function runChecks(args: readonly string[]): Promise<number> {
     );
     return 1;
   }
-  const unlock = await acquireRunLocks([join(workspace, RUNTIME_DIR, "run.lock")], workspace);
   const controller = new AbortController();
   const cancel = (): void => controller.abort();
   process.on("SIGINT", cancel);
   process.on("SIGTERM", cancel);
   process.on("SIGHUP", cancel);
+  // Taken with the handlers in place, so an interrupt at any moment still releases them.
+  let unlock: (() => Promise<void>) | undefined;
   try {
+    unlock = await acquireRunLocks(await workspaceLocks(workspace), workspace);
     const fingerprintCache = createFingerprintCache();
     const sourceDigest = await fingerprintWorkspace(workspace, { cache: fingerprintCache });
     const artifacts = new FileArtifactStore(paths.artifacts);
@@ -84,9 +86,9 @@ export async function runChecks(args: readonly string[]): Promise<number> {
     );
     return ok ? 0 : 1;
   } finally {
+    await unlock?.();
     process.off("SIGINT", cancel);
     process.off("SIGTERM", cancel);
     process.off("SIGHUP", cancel);
-    await unlock();
   }
 }

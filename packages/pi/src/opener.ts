@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+
 import type { CodingSession } from "@auto-pi-lot/core/session";
 import {
   createAgentSession,
@@ -52,10 +55,13 @@ interface PiOpenerOptions {
   readonly createRuntime?: (agentDir: string) => Promise<ModelRuntimeLike>;
 }
 
-/** The two members of `ModelRuntime` the opener uses. */
+/** The members of `ModelRuntime` the opener uses. */
 export interface ModelRuntimeLike {
   getModel: ModelRuntime["getModel"];
   getAvailable: ModelRuntime["getAvailable"];
+  checkAuth: ModelRuntime["checkAuth"];
+  /** Why `models.json` could not be loaded, if it could not. */
+  getError: ModelRuntime["getError"];
 }
 
 interface PiSessionOpener {
@@ -73,12 +79,36 @@ async function defaultRuntime(agentDir: string): Promise<ModelRuntimeLike> {
   return ModelRuntime.create({ authPath: `${agentDir}/auth.json`, modelsPath: `${agentDir}/models.json` });
 }
 
+/** Whether `directory` is `path` itself or above it. */
+function isAtOrAbove(directory: string, path: string): boolean {
+  const below = relative(directory, path);
+  return below !== ".." && !below.startsWith(`..${sep}`) && !isAbsolute(below);
+}
+
+/** The git repository `cwd` belongs to, else `cwd` itself. */
+function repositoryRoot(cwd: string): string {
+  for (let directory = resolve(cwd); ; directory = dirname(directory)) {
+    if (existsSync(join(directory, ".git"))) return directory;
+    if (dirname(directory) === directory) return resolve(cwd);
+  }
+}
+
+/**
+ * Whether a context file is the repository's own. The SDK also offers the user's global one and
+ * those of every directory above the repository: they are written for the user's interactive
+ * sessions, would change what a run does from machine to machine, and are in no evidence.
+ */
+function isRepositoryContext(file: string, cwd: string): boolean {
+  const directory = dirname(file);
+  return isAtOrAbove(repositoryRoot(cwd), directory) && isAtOrAbove(directory, resolve(cwd));
+}
+
 /**
  * Resolves the model route once, up front, and returns a function that opens one closed Pi
  * session per request: transcript in memory or in `sessionDir`, no extensions, skills or prompt templates, the
  * request's tool allowlist only, the request's system prompt instead of Pi's, SDK retries off
- * (an unaccounted retry is a hidden model call), and the repository's own context files
- * (AGENTS.md and the like) applied, as data, only when the request allows it. Credentials stay in Pi's store; the session
+ * (an unaccounted retry is a hidden model call), and the context files inside the git repository
+ * (AGENTS.md and the like, never the user's global ones) applied, as data, only when the request allows it. Credentials stay in Pi's store; the session
  * never sees them as text. Nothing is called until the returned opener is used.
  */
 export async function createPiSessionOpener(options: PiOpenerOptions = {}): Promise<PiSessionOpener> {
@@ -87,16 +117,25 @@ export async function createPiSessionOpener(options: PiOpenerOptions = {}): Prom
   const factory = options.factory ?? createAgentSession;
   const { shellEnv } = options;
 
+  const loadError = runtime.getError();
+  const reason = loadError === undefined ? "" : `; models.json could not be loaded: ${loadError}`;
   let model: ReturnType<ModelRuntimeLike["getModel"]>;
   if (options.model !== undefined) {
     model = runtime.getModel(options.model.provider, options.model.id);
+    const name = `${options.model.provider}/${options.model.id}`;
     if (model === undefined) {
-      throw new Error(`Model ${options.model.provider}/${options.model.id} is not registered in ${agentDir}`);
+      throw new Error(`Model ${name} is not registered in ${agentDir}${reason}`);
+    }
+    // Without this every attempt would open, fail at its first request and be spent.
+    if ((await runtime.checkAuth(options.model.provider)) === undefined) {
+      throw new Error(`No credentials for ${name} in ${agentDir} or the environment; run pi once to log in`);
     }
   } else {
     model = (await runtime.getAvailable())[0];
     if (model === undefined) {
-      throw new Error(`No model with credentials is available in ${agentDir}; run pi once to log in, or pass --model`);
+      throw new Error(
+        `No model with credentials is available in ${agentDir}; run pi once to log in, or pass --model${reason}`,
+      );
     }
   }
   const resolved = model;
@@ -114,6 +153,9 @@ export async function createPiSessionOpener(options: PiOpenerOptions = {}): Prom
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: !request.loadContextFiles,
+      agentsFilesOverride: ({ agentsFiles }) => ({
+        agentsFiles: agentsFiles.filter((file) => isRepositoryContext(file.path, request.cwd)),
+      }),
       systemPromptOverride: () => request.systemPrompt,
       appendSystemPromptOverride: () => [],
     });

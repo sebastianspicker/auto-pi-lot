@@ -153,3 +153,17 @@ test("manifest-less journals remain inspectable but cannot resume through the CL
   assert.equal(result.status, 1);
   assert.match(result.stderr, /no execution manifest/);
 });
+
+test("a run is not resumed in another workspace than the one it was started in", async () => {
+  const [home, elsewhere] = await Promise.all(
+    ["home", "elsewhere"].map(async (name) => realpath(await mkdtemp(join(tmpdir(), `apl-${name}-`)))),
+  );
+  assert.ok(home && elsewhere);
+  const started = run("run", "--worker", "fake", "--workspace", home, "--quiet");
+  assert.equal(started.status, 0, started.stderr);
+  const { runId } = JSON.parse(started.stdout) as { runId: string };
+  const journal = join(home, ".auto-pi-lot", "journal");
+  const resumed = run("run", "--worker", "fake", "--workspace", elsewhere, "--journal", journal, "--resume", runId);
+  assert.equal(resumed.status, 1);
+  assert.match(resumed.stderr, /belongs to workspace .*; resume there/);
+});

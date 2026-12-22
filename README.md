@@ -51,7 +51,7 @@ one run, the run states and what is stored on disk.
 
 ## Get started
 
-Requires Node.js 22.19 or newer and npm. Model credentials are needed only for real Pi runs;
+Requires Node.js 22.19 or newer, npm and git (2.34 or newer in a sparse checkout). Model credentials are needed only for real Pi runs;
 initialization, previews, baseline checks, and the scripted demo work without them.
 
 ```sh
@@ -65,7 +65,8 @@ cd ~/your/project
 auto-pi-lot init
 ```
 
-`init` discovers common npm scripts and writes two editable files:
+`init` discovers common npm scripts, adds `.auto-pi-lot/` to `.gitignore` and writes two editable
+files:
 
 - `auto-pi-lot.json`: check commands and default execution policy.
 - `auto-pi-lot.plan.json`: an implementation task followed by an independent review.
@@ -116,8 +117,9 @@ From inside Pi, start Pi in your project with
 
 Check commands are executable/argument pairs, without a shell. They run under an environment
 allowlist and a timeout; provider API keys are not inherited through the environment. Commands
-the model runs with its `bash` tool get the same allowlisted environment (`PATH`, `HOME`, locale,
-shell and temporary-directory variables, plus `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`).
+the model runs with its `bash` tool get the same allowlisted environment (`PATH`, `HOME`, user
+name, terminal type, locale, shell and temporary-directory variables, a few Windows system
+variables, plus `CI=1`, `NO_COLOR=1` and `FORCE_COLOR=0`).
 Anything else, such as `SSH_AUTH_SOCK` or proxy settings, is not passed on. This keeps exported
 API keys out of the model's shell.
 
@@ -143,10 +145,11 @@ it. Each check defaults to 10 minutes and can allow at most one hour.
 
 A Pi run pins what its `npm` checks run. When the run starts it records the `scripts` and
 `config` blocks of the `package.json` that npm uses and any `.npmrc` from the check's directory
-up to the workspace root. If a task changes them, `npm` checks are not run and count as an
+up to the workspace root. If the check or one of those scripts uses npm workspaces, the scripts of
+the packages that exist at that moment are recorded too. If a task changes them, `npm` checks are not run and count as an
 error, so a model cannot pass a check by rewriting its script. Adding a dependency is fine.
 Other commands, and the test files themselves, are not pinned: reviewers get the list of files
-changed since the run started, so they can read changed tests. See
+changed since the run started or was last resumed, so they can read changed tests. See
 [decision 0016](docs/decisions/0016-pinned-check-definitions.md).
 
 After every task is accepted, all node-declared checks run again on the combined tree before
@@ -163,10 +166,10 @@ process group on POSIX, and records `deadline_exceeded` after cleanup. An in-pro
 ignores cancellation can still stall; a replacement never starts while that attempt is active.
 Token enforcement uses provider-reported usage; missing usage is recorded as unknown.
 
-`maxTokens` is the sum, over every model call in the attempt, of the input and output tokens the
-provider reports. Each call re-sends the conversation so far, so without prompt caching the total
-grows much faster than the number of tool calls; cached input that the provider reports
-separately is not counted. `init` starts the implementer at 1,000,000 and the reviewer at
+`maxTokens` is the sum, over every model call in the attempt, of the input, output and cache-write
+tokens the provider reports. Each call re-sends the conversation so far, so without prompt caching the total
+grows much faster than the number of tool calls; input read from the cache, which the provider
+reports separately, is not counted. `init` starts the implementer at 1,000,000 and the reviewer at
 500,000; an attempt that stops with `budget_exhausted` needs a higher limit or a smaller task.
 
 Pin a model in config with `"model": { "provider": "…", "id": "…" }` or pass
@@ -177,17 +180,25 @@ Limits on tokens and retries are not a monetary spending guarantee.
 
 Before the first attempt of a new Pi run, auto-pi-lot records a **restore point**. It is a commit
 of the files in the git repository that contains the workspace, kept under
-`refs/auto-pi-lot/restore/<runId>`. It includes uncommitted changes and untracked files that are
+`refs/auto-pi-lot/restore/<encoded runId>` (capital letters, dots and other special characters are
+written as `%xx`). It includes uncommitted changes and untracked files that are
 not ignored; gitignored files are not included. It leaves out `.auto-pi-lot/`, and records
 submodules only as their commit, not their files. HEAD, the index and your files are not
 touched, and no hooks run. If the tree had uncommitted changes, the run warns and edits on top
 of them. `run` prints the ref and reports it as `restorePoint`.
 
-To bring files back to that state, run
-`git -C <repository root> restore --source=refs/auto-pi-lot/restore/<runId> --worktree -- <workspace path>`
-yourself; `run` prints the exact command, with the workspace path relative to the repository
-root (`.` when the workspace is the root). It overwrites edits you made in that path after the
-run started too. Files the run created are not removed by that; check `git status`.
+To bring files back to that state, run the command that `run` printed when it started. It has this
+form, with the workspace path relative to the repository root (`.` when the workspace is the root):
+
+```sh
+git --literal-pathspecs -C <repository root> restore --source=<ref> --overlay --no-recurse-submodules --worktree -- <workspace path>
+```
+
+`git for-each-ref refs/auto-pi-lot/restore` lists the refs. Keep `--overlay`: without it git deletes
+files that were added to the index after the restore point was made. Keep `--no-recurse-submodules`:
+without it git may reset files inside submodules. The command also overwrites edits you made in that
+path after the run started. Files the run created stay, except where one is in the way of a restored
+file, for example a directory that replaced a file; check `git status`. Line endings follow your git settings, as with any checkout.
 auto-pi-lot never restores anything on its own. Delete old restore points with
 `git update-ref -d <ref>`.
 
@@ -200,25 +211,31 @@ Previously journaled concurrent policies cannot be changed by resume flags; use 
 A reviewer must start from its candidate's recorded source revision. Source drift during a
 read-only task or a check produces `effect_uncertain`, without an acceptable proposal. In plans
 with multiple producers, order each producer's review before another writer changes the tree.
-Source fingerprints cover tracked and untracked non-ignored files, excluding `.auto-pi-lot/`.
-They are content identities, not snapshots or protection against outside editors.
+Source fingerprints cover the content of tracked and untracked non-ignored files, excluding
+`.auto-pi-lot/`. They do not cover file modes or files git ignores. A task can make git ignore a new
+file, for example with its own `.gitignore` or `.git/info/exclude`; such a file is then missing from
+the fingerprint and from the list of changed files a reviewer gets. Fingerprints are content
+identities, not snapshots or protection against outside editors.
 
 The CLI holds exclusive ownership files for the workspace and journal until attempts finish.
 This prevents cooperating CLI processes from editing one checkout or appending to one journal
-concurrently. It does not restrict editors or arbitrary programs. `check` uses the same workspace
-lock as a real run.
+concurrently. A lock in the git directory covers the whole checkout, so two workspaces in one
+repository cannot run at the same time either. It does not restrict editors or arbitrary programs.
+`check` uses the same workspace locks as a real run.
 
 Press Ctrl-C once (or send SIGTERM) for cancellation and cleanup. A second signal forces exit;
 ownership files remain deliberately. A crash or forced exit can also leave files at
-`.auto-pi-lot/run.lock` and `<journal>/.writer.lock`. They contain the owner's PID, host, workspace,
-and start time. **Confirm that the old process and its check descendants have stopped before
-removing stale locks.** Automatic lock stealing is intentionally disabled.
+`.auto-pi-lot/run.lock`, `.git/auto-pi-lot.lock` and `<journal>/.writer.lock`. They contain the
+owner's PID, host, workspace, and start time. **Confirm that the old process, its checks and the
+commands its models started have stopped before removing stale locks.** Automatic lock stealing is intentionally disabled.
 
 ```sh
 auto-pi-lot run --worker pi --resume <runId>
 ```
 
-Resume replays the journal and reconciles interrupted attempts. It requires an explicit worker
+Resume replays the journal and reconciles interrupted attempts. Do not edit, stage or commit files
+between the interruption and the resume: the final verification fails when the files are not the ones
+the last accepted result recorded. It requires an explicit worker
 kind. Every new plan execution needs a fresh run ID: pass `--run-id <id>` to start the same plan
 again without editing it. Resume does not restart terminal runs.
 The first event freezes the worker, canonical workspace, resolved model, thinking level and

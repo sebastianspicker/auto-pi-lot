@@ -16,7 +16,7 @@ fingerprint function), so it is tested without a model or a real process. It imp
   detached; it reports exactly one outcome per assignment. The attempt resolves the node's check
   profiles, fingerprints the workspace, loads consumed proposals and repair evidence from the
   evidence store, opens a session with the role's tools, prompts it with the task packet, parses
-  the final `json` block (one repair prompt, then `schema_invalid`; a checker's verdicts must
+  the final `json` block (one repair prompt that names what was wrong, then `schema_invalid`; a checker's verdicts must
   cover every acceptance criterion of the candidate's producer), fingerprints again, runs the
   checks (every non-checker role) or records a review receipt (checkers), stores the proposal
   with the ids of the receipts it recorded (`checkReceiptIds`; the gate counts nothing else) and
@@ -28,13 +28,14 @@ fingerprint function), so it is tested without a model or a real process. It imp
   as `effect_uncertain`, without a proposal. Checkers also require the current source fingerprint
   to match their candidate before opening a session (decision 0013). Checker sessions are opened without the repository's context files, so
   a producer cannot steer its reviewer through `AGENTS.md`.
-- **Limits.** Tool calls are counted from `tool_call` events and reported tokens (input plus
-  output of `usage` events with `qualification: "reported"`) are summed over every call of the
-  attempt. A call's input includes the whole conversation re-sent, minus cache reads the
-  provider reports separately, so the sum tracks billed tokens and grows faster than the number
+- **Limits.** Tool calls are counted from `tool_call` events and reported tokens (input, output
+  and cache writes of `usage` events with `qualification: "reported"`) are summed over every call
+  of the attempt. A call's input includes the whole conversation re-sent, minus cache reads the
+  provider reports separately, so the sum tracks new tokens and grows faster than the number
   of calls; exceeding
   `limits.maxToolCalls` or `limits.maxTokens` aborts the session and fails the attempt with
-  `budget_exhausted`. Unknown usage is never treated as zero: the proposal gets the limitation
+  `budget_exhausted`. The limits are checked after each event, so one large call can exceed them
+  before the abort lands. Unknown usage is never treated as zero: the proposal gets the limitation
   "token usage was not reported for at least one call" and the token limit is only enforced
   on what was reported. `limits.timeoutMs` defaults to 30 minutes (maximum 24 hours), covering
   setup, prompts, report repair and checks. Expiry aborts the session and running check; after
@@ -45,13 +46,17 @@ fingerprint function), so it is tested without a model or a real process. It imp
   boundaries, objective, criteria, node instructions (labelled data), declared checks, consumed
   results, repair evidence and the output contract. Every string another session wrote
   (summaries, claims, review notes, check logs) is inside a fenced block that the packet labels
-  as data, so it cannot forge a heading or an instruction; quoted strings are bounded.
+  as data, so it cannot forge a heading or an instruction. Those strings are bounded and a cut is
+  stated; what the operator wrote in the plan arrives whole. A reviewer's candidate comes first,
+  failing verdicts come before passing ones, and a writer is told when the attempt before it
+  ended without a result.
 - **Check runner** (`src/check-runner.ts`). One executable and an argument list, no shell, in a
   directory inside the workspace, under a timeout. The child gets an allowlisted environment
   (`CHECK_ENV_ALLOWLIST` plus `CI=1`, `NO_COLOR=1`, `FORCE_COLOR=0`), so provider credentials do
   not reach a repository command through the environment (`HOME` stays, so a command can still
   read files). On POSIX, timeout, cancellation, and normal parent exit kill the process group; the `cwd` is checked
-  lexically and again after resolving symbolic links. The log (stdout and
+  lexically and again after resolving symbolic links. A descendant that leaves the group is not
+  killed, but it no longer keeps the harness waiting. The log (stdout and
   stderr interleaved, last 256 KiB) is stored as an artifact, and the outcome comes from the real
   exit status: `pass` on exit 0, `fail` on any other exit or signal, `timeout`, or `error` when
   the process cannot start or the `cwd` leaves the workspace. The worker fingerprints source after each check and refuses a proposal if it changed. A node:test or TAP summary in the
@@ -63,7 +68,7 @@ fingerprint function), so it is tested without a model or a real process. It imp
   is not a git repository or git is not installed (skipping `.git`, `node_modules`, `.auto-pi-lot`); any other git failure
   throws instead of changing the file set. `.auto-pi-lot/` is always excluded and
   paths outside the root are skipped; a nested repository or submodule (listed by git as one
-  directory) is fingerprinted recursively and recorded as one `nested:` entry; a directory replaced by a symbolic link is not detected.
+  directory) is fingerprinted recursively and recorded as one `nested:` entry; a directory replaced by a symbolic link to equal content is not detected, nor are file modes, and a file name that is not valid UTF-8 is recorded as `deleted`.
   An optional `FingerprintCache` (one per `SessionWorker`, `WorkspaceVerifier` and `check` command)
   reuses a file's content hash when its device, inode, size, mtime and ctime are unchanged and both
   times are at least 2 s older than the moment it was hashed (the racy-git rule), so a file written
@@ -83,7 +88,7 @@ fingerprint function), so it is tested without a model or a real process. It imp
 ## Final-tree checks
 
 `WorkspaceVerifier` implements `RunVerifier` independently of model sessions. It captures one
-source digest, executes selected profiles, stores receipts and logs, and checks source stability
+source digest, which must be the one the last accepted result recorded, executes selected profiles, stores receipts and logs, and checks source stability
 after each command. Drift fails the result and stops later checks. Cancellation drains subprocess
 cleanup before completion. A recovered host constructs a new verifier and reruns unfinished
 verification. Empty profile selection gives source-stability evidence only. See

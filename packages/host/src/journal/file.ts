@@ -39,12 +39,14 @@ interface ParsedFile {
   /** Byte length of the valid prefix: everything up to and including the last valid line's newline. */
   readonly validBytes: number;
   readonly tornTail: boolean;
-  readonly existed: boolean;
+  /** Size of the whole file, torn tail included. */
+  readonly fileBytes: number;
 }
 
 interface RunState {
   nextSeq: number;
-  existed: boolean;
+  /** Whether this store has made the directory entry durable; another process may have died before it did. */
+  directorySynced: boolean;
   /** File size this store last wrote or read; a different size means another writer appended. */
   bytes: number;
 }
@@ -103,6 +105,8 @@ export class FileJournalStore implements JournalStore {
   readonly #directory: string;
   readonly #runs = new Map<string, RunState>();
   readonly #chains = new Map<string, Promise<void>>();
+  /** File size at the last `read` of a run this store has not appended to yet. */
+  readonly #seen = new Map<string, number>();
 
   constructor(directory: string) {
     this.#directory = directory;
@@ -119,7 +123,8 @@ export class FileJournalStore implements JournalStore {
   }
 
   async read(runId: string): Promise<JournalReadResult> {
-    const { events, tornTail } = await this.#parse(runId);
+    const { events, tornTail, fileBytes } = await this.#parse(runId);
+    if (!this.#runs.has(runId)) this.#seen.set(runId, fileBytes);
     return { events, tornTail };
   }
 
@@ -151,7 +156,7 @@ export class FileJournalStore implements JournalStore {
         await handle.close();
       }
     } catch (error) {
-      if (isMissing(error)) return { events: [], validBytes: 0, tornTail: false, existed: false };
+      if (isMissing(error)) return { events: [], validBytes: 0, tornTail: false, fileBytes: 0 };
       throw error;
     }
     const events: JournalEvent[] = [];
@@ -172,19 +177,22 @@ export class FileJournalStore implements JournalStore {
         // Torn: only an unterminated last line, cut short by a crash. A newline-terminated bad line is
         // a durable record gone bad: corrupt, never deleted.
         if (isLast && !terminated) {
-          return { events, validBytes: offset, tornTail: true, existed: true };
+          return { events, validBytes: offset, tornTail: true, fileBytes: data.length };
         }
         throw new JournalCorruptError(runId, path, lineNumber, checked.reason);
       }
-      if (!terminated) return { events, validBytes: offset, tornTail: true, existed: true };
+      if (!terminated) return { events, validBytes: offset, tornTail: true, fileBytes: data.length };
       events.push(checked.event);
       offset = newline + 1;
     }
-    return { events, validBytes: offset, tornTail: false, existed: true };
+    return { events, validBytes: offset, tornTail: false, fileBytes: data.length };
   }
 
   async #initialise(runId: string): Promise<RunState> {
     const parsed = await this.#parse(runId);
+    const seen = this.#seen.get(runId);
+    if (seen !== undefined && seen !== parsed.fileBytes) throw this.#changed(runId);
+    this.#seen.delete(runId);
     if (parsed.tornTail) {
       const handle = await openRegular(this.pathFor(runId), constants.O_RDWR);
       try {
@@ -194,7 +202,11 @@ export class FileJournalStore implements JournalStore {
         await handle.close();
       }
     }
-    return { nextSeq: parsed.events.length + 1, existed: parsed.existed, bytes: parsed.validBytes };
+    return { nextSeq: parsed.events.length + 1, directorySynced: false, bytes: parsed.validBytes };
+  }
+
+  #changed(runId: string): Error {
+    return new Error(`Journal for run ${runId} changed under this store (another writer?): refusing to append`);
   }
 
   async #appendNow(event: JournalEvent): Promise<void> {
@@ -209,7 +221,6 @@ export class FileJournalStore implements JournalStore {
       throw new Error(`Refusing to journal a record larger than ${MAX_RECORD_BYTES} bytes`);
     }
     const line = `${record}\n`;
-    const created = !state.existed;
     try {
       await mkdir(this.#directory, { recursive: true, mode: 0o700 });
       const handle = await openRegular(
@@ -219,15 +230,14 @@ export class FileJournalStore implements JournalStore {
       );
       try {
         const { size } = await handle.stat();
-        if (size !== state.bytes) {
-          throw new Error(`Journal for run ${runId} changed under this store (another writer?): refusing to append`);
-        }
+        if (size !== state.bytes) throw this.#changed(runId);
         await handle.appendFile(line, "utf8");
         await handle.datasync();
       } finally {
         await handle.close();
       }
-      if (created) await syncDirectory(this.#directory);
+      if (!state.directorySynced) await syncDirectory(this.#directory);
+      state.directorySynced = true;
     } catch (error) {
       // The file may hold a partial line now; re-read it before the next append.
       this.#runs.delete(runId);
@@ -235,6 +245,5 @@ export class FileJournalStore implements JournalStore {
     }
     state.nextSeq += 1;
     state.bytes += Buffer.byteLength(line, "utf8");
-    state.existed = true;
   }
 }

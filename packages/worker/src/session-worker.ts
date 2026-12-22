@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import {
   type ArtifactStore,
   type CheckProfile,
@@ -18,7 +20,9 @@ import {
   ReviewReceiptSchema,
   ReviewReportSchema,
   type Role,
+  readRunEvidence,
   type SettledReason,
+  type ValidationIssue,
   type WorkerAssignment,
   type WorkerOutcome,
   type WorkerPort,
@@ -41,6 +45,8 @@ export const USAGE_UNKNOWN_LIMITATION = "token usage was not reported for at lea
 
 const LOG_TAIL_CHARS = 2000;
 const LOG_LINE_CHARS = 200;
+/** Most schema issues quoted back to a session whose report was refused. */
+const MAX_NAMED_ISSUES = 5;
 
 export interface SessionOpenRequest {
   /** The attempt the session serves; an opener may use it to name the session's transcript. */
@@ -61,15 +67,27 @@ type SessionOpener = (request: SessionOpenRequest) => Promise<CodingSession>;
 /** The most changed paths a proposal lists; the schema allows no more. */
 const MAX_CHANGED_PATHS = 500;
 
-/** Package manifests, npm config and test files: listed first, so padding files cannot push them past the cap. */
-const CHECK_RELEVANT =
-  /(^|\/)(package\.json|\.npmrc|\.gitignore)$|(^|\/)(tests?|__tests__|specs?)\/|(^|\/)test_[^/]*\.py$|[._-](test|spec)\.([cm]?[jt]sx?|py|go|rb|rs|java|kt|cs|php|swift)$/i;
+/** Files that decide what a check runs: package manifests, npm config, test runner and compiler configuration. */
+const CONFIGURATION =
+  /(^|\/)(package\.json|\.npmrc|\.gitignore|(vite|vitest|jest|playwright|karma|cypress|ava|babel)\.config\.[^/]+|\.mocharc(\.[^/]+)?|tsconfig[^/]*\.json|(pytest|tox)\.ini|conftest\.py|setup\.cfg|pyproject\.toml|makefile)$/i;
+const TEST_FILE =
+  /(^|\/)(tests?|__tests__|specs?)\/|(^|\/)test_[^/]*\.py$|[._-](test|spec)\.([cm]?[jt]sx?|py|go|rb|rs|java|kt|cs|php|swift)$/i;
 
-function checkRelevantFirst(paths: readonly string[]): string[] {
-  return [
-    ...paths.filter((entry) => CHECK_RELEVANT.test(entry)),
-    ...paths.filter((entry) => !CHECK_RELEVANT.test(entry)),
-  ];
+/**
+ * The paths a reviewer needs most come first, because long lists are cut. A task can add any
+ * number of new files, so those cannot push out what it changed or deleted, nor a new
+ * configuration file at the root. `named` holds the words of the check commands, as workspace paths.
+ */
+function reviewOrder(paths: readonly string[], base: WorkspaceSnapshot, named: ReadonlySet<string>): string[] {
+  const rank = (entry: string): number => {
+    const configuration = CONFIGURATION.test(entry) || named.has(entry);
+    const relevant = configuration || TEST_FILE.test(entry);
+    if (base.entries.has(entry)) return relevant ? 0 : 2;
+    if (configuration && !entry.includes("/")) return 1;
+    return relevant ? 3 : 4;
+  };
+  const ranked = paths.map((entry) => ({ entry, rank: rank(entry) }));
+  return ranked.sort((a, b) => a.rank - b.rank).map(({ entry }) => entry); // Stable: sorted by path within a rank.
 }
 
 export interface SessionWorkerOptions {
@@ -111,9 +129,11 @@ export class SessionWorker implements WorkerPort {
   readonly #options: SessionWorkerOptions;
   readonly #attempts = new Map<string, Attempt>();
   readonly #fingerprintCache = createFingerprintCache();
+  #closed = false;
   /**
    * Per run, the tree before the first attempt this worker ran. Changed paths are listed against
-   * it, so an edit a rejected attempt left behind still shows up for later reviewers.
+   * it, so an edit a rejected attempt left behind still shows up for later reviewers. A resumed run
+   * has a new worker and starts over from the tree it finds (decision 0016).
    */
   readonly #runBase = new Map<string, WorkspaceSnapshot>();
 
@@ -123,6 +143,10 @@ export class SessionWorker implements WorkerPort {
 
   start(assignment: WorkerAssignment, report: (outcome: WorkerOutcome) => void): void {
     if (this.#attempts.has(assignment.attemptId)) return;
+    if (this.#closed) {
+      report({ type: "stopped" }); // The workspace may already belong to somebody else.
+      return;
+    }
     const attempt: Attempt = {
       cancelled: false,
       timedOut: false,
@@ -168,8 +192,9 @@ export class SessionWorker implements WorkerPort {
     attempt.session?.abort().catch(() => undefined);
   }
 
-  /** Stop every attempt and wait for sessions/checks to settle before releasing workspace ownership. */
+  /** Stop every attempt, start no other, and wait for sessions/checks to settle before releasing workspace ownership. */
   async shutdown(): Promise<void> {
+    this.#closed = true;
     const pending = [...this.#attempts.entries()];
     for (const [id] of pending) this.cancel(id);
     await Promise.all(pending.map(([, attempt]) => attempt.completion));
@@ -203,16 +228,21 @@ export class SessionWorker implements WorkerPort {
     const baseRevision = base.digest;
 
     // 3. Consumed results and repair evidence.
-    const records = await evidence.listForRun(assignment.runId);
-    const proposals = records.filter((record): record is ResultProposal => record.kind === "proposal");
-    const reviews = records.filter((record): record is ReviewReceipt => record.kind === "review");
+    const { records, anchored } = await readRunEvidence(
+      evidence,
+      assignment.runId,
+      assignment.proposalsByAttempt,
+      (line) => this.#say(line),
+    );
+    // Like a proposal, a review counts only when the reviewing attempt's journaled proposal names it.
+    const reviews = records.filter(
+      (record): record is ReviewReceipt =>
+        record.kind === "review" &&
+        (anchored.get(record.reviewerAttemptId)?.outputArtifactIds.includes(record.id) ?? false),
+    );
     const consumed: ConsumedResult[] = [];
     for (const [producerId, producerAttemptId] of Object.entries(assignment.consumes)) {
-      // Only the journaled proposal counts: a record planted in the store for the same attempt does not.
-      const digest = assignment.proposalsByAttempt[producerAttemptId];
-      const proposal = proposals.find(
-        (candidate) => candidate.id === digest && candidate.attemptId === producerAttemptId,
-      );
+      const proposal = anchored.get(producerAttemptId);
       if (proposal === undefined) continue;
       const attemptReviews = reviews.filter(
         (candidate) => candidate.candidateAttemptId === producerAttemptId && candidate.candidateDigest === proposal.id,
@@ -235,12 +265,18 @@ export class SessionWorker implements WorkerPort {
     }
     const repair: RepairItem[] = [];
     for (const receiptId of assignment.repairOf?.receiptIds ?? []) {
-      const record: EvidenceRecord | null = await evidence.get(receiptId);
-      if (record === null) continue;
+      const record: EvidenceRecord | undefined = records.find((candidate) => candidate.id === receiptId);
+      if (record === undefined) continue;
       if (record.kind === "check" && record.logArtifactIds[0] !== undefined) {
-        const bytes = await artifacts.get(record.logArtifactIds[0]);
+        // The receipt decides; the log only helps. A damaged one must not cost the attempt.
+        const bytes = await artifacts.get(record.logArtifactIds[0]).catch((error: unknown) => {
+          this.#say(`the log of check ${record.profileId} is not readable: ${(error as Error).message}`);
+          return null;
+        });
         if (bytes !== null) {
-          repair.push({ record, logTail: Buffer.from(bytes).toString("utf8").slice(-LOG_TAIL_CHARS) });
+          const log = Buffer.from(bytes).toString("utf8");
+          const logTail = log.slice(-LOG_TAIL_CHARS);
+          repair.push({ record, logTail, logOmitted: log.length - logTail.length });
           continue;
         }
       }
@@ -284,7 +320,8 @@ export class SessionWorker implements WorkerPort {
             break;
           case "usage":
             if (event.qualification === "reported") {
-              tokens += event.inputTokens + event.outputTokens;
+              // Input written to the cache is new input the provider reports apart (and bills higher).
+              tokens += event.inputTokens + event.outputTokens + (event.cacheWriteTokens ?? 0);
               if (tokens > node.limits.maxTokens) exceed(`token limit ${node.limits.maxTokens} exceeded`);
             } else {
               usageUnknown = true;
@@ -330,18 +367,28 @@ export class SessionWorker implements WorkerPort {
       const contractReminder = checker
         ? `Your final message must end with exactly one \`\`\`json block of this shape: { "verdicts": [{ "criterion": string, "verdict": "pass" | "fail" | "unclear", "evidence": string }], "limitations": string[] }.${criteriaList} Reply with only that block.`
         : 'Your final message must end with exactly one ```json block of this shape: { "summary": string, "claims": string[], "limitations": string[] }. Reply with only that block.';
+      const refused = (why: string) => ({ ok: false as const, why });
+      const described = (issues: readonly ValidationIssue[]) =>
+        refused(
+          issues
+            .slice(0, MAX_NAMED_ISSUES)
+            .map((issue) => `${issue.path.join(".") || "report"}: ${issue.message}`)
+            .join("; "),
+        );
       const parse = () => {
         const value = extractJsonBlock(lastText);
-        if (!checker) return parseDto(WorkReportSchema, value);
+        if (value === null) return refused("the message has no complete ```json block of valid JSON at its end");
+        if (!checker) {
+          const work = parseDto(WorkReportSchema, value);
+          return work.ok ? work : described(work.issues);
+        }
         const review = parseDto(ReviewReportSchema, value);
+        if (!review.ok) return described(review.issues);
         // One verdict per acceptance criterion of the candidate's producer: a report that judges
         // other criteria is not a review of the candidate (decision 0010, item 4).
-        if (review.ok && candidateCriteria !== null) {
+        if (candidateCriteria !== null) {
           const missing = criteriaMissing(candidateCriteria, review.value);
-          if (missing.length > 0) {
-            this.#say(`node ${node.id}: review skips criteria: ${missing.join("; ")}`);
-            return { ok: false as const, issues: [] };
-          }
+          if (missing.length > 0) return refused(`review skips criteria: ${missing.join("; ")}`);
         }
         return review;
       };
@@ -356,13 +403,14 @@ export class SessionWorker implements WorkerPort {
         // 6. Parse the report, with one repair prompt.
         let parsed = parse();
         if (!parsed.ok) {
-          state = await turn(contractReminder);
+          this.#say(`node ${node.id}: report refused, asking once more: ${parsed.why}`);
+          state = await turn(`Your report was not accepted: ${parsed.why}\n\n${contractReminder}`);
           if (attempt.checks.signal.aborted) return { type: "stopped" };
           if (state === "budget") return failed("budget_exhausted");
           if (state === "crashed") return failed("worker_crashed");
           parsed = parse();
           if (!parsed.ok) {
-            this.#say(`node ${node.id}: report is not valid after one repair prompt`);
+            this.#say(`node ${node.id}: report is not valid after one repair prompt: ${parsed.why}`);
             return failed("schema_invalid");
           }
         }
@@ -435,13 +483,20 @@ export class SessionWorker implements WorkerPort {
 
         // 9. The proposal.
         if (attempt.checks.signal.aborted) return { type: "stopped" };
-        const changed = checkRelevantFirst(changedPaths(this.#runBase.get(assignment.runId) ?? base, result));
+        const runBase = this.#runBase.get(assignment.runId) ?? base;
+        const named = new Set(
+          this.#options.checks.flatMap(({ command, args, cwd = "." }) =>
+            [command, ...args].map((word) => posix.join(cwd, word)),
+          ),
+        );
+        const changed = reviewOrder(changedPaths(runBase, result), runBase, named);
+        // The harness's own notes come first: a packet cuts long lists at the end.
         const limitations = [
-          ...report.limitations,
-          ...(usageUnknown ? [USAGE_UNKNOWN_LIMITATION] : []),
           ...(changed.length > MAX_CHANGED_PATHS
             ? [`${changed.length - MAX_CHANGED_PATHS} more changed paths not listed`]
             : []),
+          ...(usageUnknown ? [USAGE_UNKNOWN_LIMITATION] : []),
+          ...report.limitations,
         ];
         const proposal = identifyEvidence<ResultProposal>({
           kind: "proposal",

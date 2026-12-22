@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 
 import {
@@ -11,7 +14,7 @@ import {
   type ReviewReceipt,
 } from "@auto-pi-lot/core";
 
-import { EvidenceGate, MemoryEvidenceStore } from "../src/index.js";
+import { EvidenceGate, FileEvidenceStore, MemoryEvidenceStore } from "../src/index.js";
 
 const RUN = "run-1";
 const NOW = new Date("2026-02-03T04:05:06.000Z");
@@ -89,8 +92,12 @@ function makeReview(
   });
 }
 
-function setup() {
+/** What the checkers in these tests review; a review of any other digest does not count. */
+const CANDIDATE = makeProposal("a1");
+
+function setup(...stored: ResultProposal[]) {
   const evidence = new MemoryEvidenceStore();
+  for (const record of stored) void evidence.put(record);
   const gate = new EvidenceGate({ evidence, clock: () => NOW });
   return { evidence, gate };
 }
@@ -137,7 +144,7 @@ function checkerRequest(
     consumes: { n: "a1" },
     verifies: ["n"],
     producers: [node("n", "implementer", undefined, criteria)],
-    proposalsByAttempt: anchors(proposal, ...others),
+    proposalsByAttempt: { a1: CANDIDATE.id, ...anchors(proposal, ...others) },
   };
 }
 
@@ -145,15 +152,10 @@ async function acceptanceRecords(evidence: MemoryEvidenceStore): Promise<Accepta
   return (await evidence.listForRun(RUN)).filter((r): r is AcceptanceRecord => r.kind === "acceptance");
 }
 
-test("a missing proposal record is rejected without throwing and stores nothing", async () => {
+test("a missing proposal record stops the decision and stores nothing", async () => {
   const { evidence, gate } = setup();
   const proposal = makeProposal("a1");
-  const verdict = await gate.evaluate(producerRequest(proposal));
-  assert.deepEqual(verdict, {
-    decision: "rejected",
-    receiptIds: [],
-    reasons: [`no proposal record ${proposal.id} for attempt a1`],
-  });
+  await assert.rejects(gate.evaluate(producerRequest(proposal)), new RegExp(`missing.*${proposal.id} of attempt a1`));
   assert.deepEqual(await evidence.listForRun(RUN), []);
 });
 
@@ -353,9 +355,7 @@ test("an anchored proposal record with another digest is not trusted", async () 
   for (const record of [proposal, review, reviewer]) await evidence.put(record);
   const base = producerRequest(proposal);
   const request = { ...base, proposalsByAttempt: { ...base.proposalsByAttempt, r1: "sha256:somethingelse" } };
-  const verdict = await gate.evaluate(request);
-  assert.equal(verdict.decision, "rejected");
-  assert.deepEqual(verdict.receiptIds, []);
+  await assert.rejects(gate.evaluate(request), /missing from the store: sha256:somethingelse of attempt r1/);
 });
 
 test("a producer ignores a bound review that skips one of its acceptance criteria", async () => {
@@ -412,9 +412,9 @@ test("receipts are truncated to 64 with a reason", async () => {
 });
 
 test("a checker with a valid passing review is accepted", async () => {
-  const { evidence, gate } = setup();
-  const mine = makeReview("a1", "d", "v1");
-  const otherChecker = makeReview("a1", "d", "v2", [{ criterion: "c", verdict: "fail", evidenceIds: [] }]);
+  const { evidence, gate } = setup(CANDIDATE);
+  const mine = makeReview("a1", CANDIDATE.id, "v1");
+  const otherChecker = makeReview("a1", CANDIDATE.id, "v2", [{ criterion: "c", verdict: "fail", evidenceIds: [] }]);
   const proposal = reviewerProposal("v1", mine);
   const other = reviewerProposal("v2", otherChecker);
   for (const record of [proposal, other, mine, otherChecker]) await evidence.put(record);
@@ -425,8 +425,8 @@ test("a checker with a valid passing review is accepted", async () => {
 });
 
 test("a failing review does not reject the checker itself", async () => {
-  const { evidence, gate } = setup();
-  const failing = makeReview("a1", "d", "v1", [{ criterion: "c", verdict: "fail", evidenceIds: [] }]);
+  const { evidence, gate } = setup(CANDIDATE);
+  const failing = makeReview("a1", CANDIDATE.id, "v1", [{ criterion: "c", verdict: "fail", evidenceIds: [] }]);
   const proposal = reviewerProposal("v1", failing);
   for (const record of [proposal, failing]) await evidence.put(record);
   const verdict = await gate.evaluate(checkerRequest(proposal));
@@ -435,8 +435,8 @@ test("a failing review does not reject the checker itself", async () => {
 });
 
 test("a checker without a review of its candidate is rejected", async () => {
-  const { evidence, gate } = setup();
-  const wrongCandidate = makeReview("a9", "d", "v1");
+  const { evidence, gate } = setup(CANDIDATE);
+  const wrongCandidate = makeReview("a9", CANDIDATE.id, "v1");
   const proposal = reviewerProposal("v1", wrongCandidate);
   for (const record of [proposal, wrongCandidate]) await evidence.put(record);
   const verdict = await gate.evaluate(checkerRequest(proposal));
@@ -448,8 +448,8 @@ test("a checker without a review of its candidate is rejected", async () => {
 });
 
 test("a checker whose review exists but is not named by its proposal is rejected", async () => {
-  const { evidence, gate } = setup();
-  const planted = makeReview("a1", "d", "v1");
+  const { evidence, gate } = setup(CANDIDATE);
+  const planted = makeReview("a1", CANDIDATE.id, "v1");
   const proposal = makeProposal("v1");
   for (const record of [proposal, planted]) await evidence.put(record);
   const verdict = await gate.evaluate(checkerRequest(proposal));
@@ -461,8 +461,8 @@ test("a checker whose review exists but is not named by its proposal is rejected
 });
 
 test("a checker whose review leaves criteria unclear is rejected citing the review", async () => {
-  const { evidence, gate } = setup();
-  const unclear = makeReview("a1", "d", "v1", [
+  const { evidence, gate } = setup(CANDIDATE);
+  const unclear = makeReview("a1", CANDIDATE.id, "v1", [
     { criterion: "c1", verdict: "unclear", evidenceIds: [] },
     { criterion: "c2", verdict: "unclear", evidenceIds: [] },
     { criterion: "c3", verdict: "pass", evidenceIds: [] },
@@ -477,15 +477,16 @@ test("a checker whose review leaves criteria unclear is rejected citing the revi
 
 test("a rejection's reasons go to the optional log, so the operator sees why", async () => {
   const evidence = new MemoryEvidenceStore();
+  await evidence.put(CANDIDATE);
   const lines: string[] = [];
   const gate = new EvidenceGate({ evidence, clock: () => NOW, log: (line) => lines.push(line) });
-  const unclear = makeReview("a1", "d", "v1", [{ criterion: "c1", verdict: "unclear", evidenceIds: [] }]);
+  const unclear = makeReview("a1", CANDIDATE.id, "v1", [{ criterion: "c1", verdict: "unclear", evidenceIds: [] }]);
   const proposal = reviewerProposal("v1", unclear);
   for (const record of [proposal, unclear]) await evidence.put(record);
   await gate.evaluate(checkerRequest(proposal, ["c1"]));
   assert.deepEqual(lines, [`node v rejected: review ${unclear.id} left 1 criterion unclear; a fresh review is needed`]);
 
-  const pass = makeReview("a1", "d", "v2", [{ criterion: "c1", verdict: "pass", evidenceIds: [] }]);
+  const pass = makeReview("a1", CANDIDATE.id, "v2", [{ criterion: "c1", verdict: "pass", evidenceIds: [] }]);
   const passing = reviewerProposal("v2", pass);
   for (const record of [passing, pass]) await evidence.put(record);
   await gate.evaluate(checkerRequest(passing, ["c1"]));
@@ -493,8 +494,8 @@ test("a rejection's reasons go to the optional log, so the operator sees why", a
 });
 
 test("a checker whose review skips an acceptance criterion is rejected citing the review", async () => {
-  const { evidence, gate } = setup();
-  const partial = makeReview("a1", "d", "v1", [
+  const { evidence, gate } = setup(CANDIDATE);
+  const partial = makeReview("a1", CANDIDATE.id, "v1", [
     { criterion: "c1", verdict: "pass", evidenceIds: [] },
     { criterion: "something invented", verdict: "pass", evidenceIds: [] },
   ]);
@@ -507,7 +508,7 @@ test("a checker whose review skips an acceptance criterion is rejected citing th
 });
 
 test("a consumes map with a __proto__ producer id does not confuse the checker lookup", async () => {
-  const { evidence, gate } = setup();
+  const { evidence, gate } = setup(CANDIDATE);
   const proposal = makeProposal("v1");
   await evidence.put(proposal);
   const consumes = JSON.parse('{"__proto__": "a1"}') as Record<string, string>;
@@ -516,8 +517,8 @@ test("a consumes map with a __proto__ producer id does not confuse the checker l
 });
 
 test("a reason clipped at a whitespace boundary is stored trimmed and the verdict resolves", async () => {
-  const { evidence, gate } = setup();
-  const review = makeReview("a1", "d", "v1", [{ criterion: "other", verdict: "pass", evidenceIds: [] }]);
+  const { evidence, gate } = setup(CANDIDATE);
+  const review = makeReview("a1", CANDIDATE.id, "v1", [{ criterion: "other", verdict: "pass", evidenceIds: [] }]);
   const proposal = reviewerProposal("v1", review);
   for (const record of [proposal, review]) await evidence.put(record);
   const prefix = `review ${review.id} does not judge every acceptance criterion: missing `;
@@ -533,8 +534,8 @@ test("a reason clipped at a whitespace boundary is stored trimmed and the verdic
 });
 
 test("a checker verifying two candidates is rejected when it reviewed only one", async () => {
-  const { evidence, gate } = setup();
-  const review = makeReview("a1", "d", "v1");
+  const { evidence, gate } = setup(CANDIDATE);
+  const review = makeReview("a1", CANDIDATE.id, "v1");
   const proposal = reviewerProposal("v1", review);
   for (const record of [proposal, review]) await evidence.put(record);
   const verdict = await gate.evaluate({
@@ -557,4 +558,93 @@ test("evaluating the same request twice stores one acceptance record and returns
   const second = await gate.evaluate(producerRequest(proposal, ["unit"]));
   assert.deepEqual(second, first);
   assert.equal((await acceptanceRecords(evidence)).length, 1);
+});
+
+for (const outcome of ["timeout", "error"] as const) {
+  test(`a check that ended in ${outcome} rejects, whatever else passed`, async () => {
+    const { evidence, gate } = setup();
+    const passed = makeCheck("a1", "lint");
+    const bad = makeCheck("a1", "unit", { outcome, exitCode: null });
+    const proposal = makeProposal("a1", { checkReceiptIds: [passed.id, bad.id] });
+    for (const record of [passed, bad, proposal]) await evidence.put(record);
+    const verdict = await gate.evaluate(producerRequest(proposal, ["lint", "unit"]));
+    assert.equal(verdict.decision, "rejected");
+    assert.deepEqual(verdict.receiptIds, [passed.id, bad.id].sort());
+  });
+}
+
+test("a damaged evidence file matters only when a journaled result names it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "apl-gate-"));
+  const evidence = new FileEvidenceStore(directory);
+  const lines: string[] = [];
+  const gate = new EvidenceGate({ evidence, clock: () => NOW, log: (line) => lines.push(line) });
+  const receipt = makeCheck("a1", "unit");
+  const proposal = makeProposal("a1", { checkReceiptIds: [receipt.id] });
+  await evidence.put(receipt);
+  await evidence.put(proposal);
+  const file = (kind: string, id: string) => join(directory, `run-${RUN}`, `${kind}-${id.slice(7)}.json`);
+  await writeFile(file("check", `sha256:${"a".repeat(64)}`), "{ half written");
+  assert.equal((await gate.evaluate(producerRequest(proposal, ["unit"]))).decision, "accepted");
+  assert.match(lines.join("\n"), /ignored.*check-a{64}\.json is corrupt/);
+  await writeFile(file("check", receipt.id), "{ half written");
+  await assert.rejects(gate.evaluate(producerRequest(proposal, ["unit"])), /is corrupt/);
+});
+
+test("a damaged review that a journaled reviewer named is never skipped", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "apl-gate-"));
+  const evidence = new FileEvidenceStore(directory);
+  const gate = new EvidenceGate({ evidence, clock: () => NOW });
+  const receipt = makeCheck("a1", "unit");
+  const proposal = makeProposal("a1", { checkReceiptIds: [receipt.id] });
+  const review = makeReview("a1", proposal.id, "r1", [{ criterion: "c", verdict: "fail", evidenceIds: [] }]);
+  const reviewer = reviewerProposal("r1", review);
+  for (const record of [receipt, proposal, review, reviewer]) await evidence.put(record);
+  await writeFile(join(directory, `run-${RUN}`, `review-${review.id.slice(7)}.json`), "");
+  await assert.rejects(gate.evaluate(producerRequest(proposal, ["unit"], [reviewer])), /is corrupt/);
+});
+
+test("a checker is judged by its own review of the exact journaled candidate", async () => {
+  const candidate = makeProposal("a1");
+  const cases = {
+    "another digest": makeReview("a1", "sha256:not-the-candidate", "r1"),
+    "another reviewer's proposal": makeReview("a1", candidate.id, "r1"),
+  };
+  for (const [name, review] of Object.entries(cases)) {
+    const { evidence, gate } = setup();
+    const own = name === "another digest" ? reviewerProposal("r1", review) : makeProposal("r1");
+    const other = reviewerProposal("r2", review);
+    for (const record of [candidate, review, own, other]) await evidence.put(record);
+    const request = checkerRequest(own, ["c"], [candidate, other]);
+    assert.equal((await gate.evaluate(request)).decision, "rejected", name);
+  }
+});
+
+test("a proposal of another attempt cannot be judged as this attempt's", async () => {
+  const { evidence, gate } = setup();
+  const receipt = makeCheck("a7", "unit");
+  const proposal = makeProposal("a7", { checkReceiptIds: [receipt.id] });
+  await evidence.put(receipt);
+  await evidence.put(proposal);
+  const request = { ...producerRequest(proposal, ["unit"]), attemptId: "a1" };
+  await assert.rejects(gate.evaluate(request), /missing.*of attempt a1/);
+});
+
+test("evidence a journaled result needs must not be missing either", async () => {
+  const proposal = makeProposal("a1", { resultRevision: "tree-1" });
+  const failing = makeReview("a1", proposal.id, "r1", [
+    { criterion: "c", verdict: "fail", evidenceIds: [], note: "x" },
+  ]);
+  const passing = makeReview("a1", proposal.id, "r2");
+  const first = reviewerProposal("r1", failing);
+  const second = reviewerProposal("r2", passing);
+  const all = [proposal, failing, passing, first, second];
+  const decide = async (missing?: { id: string }) => {
+    const { evidence, gate } = setup();
+    for (const record of all) if (record.id !== missing?.id) await evidence.put(record);
+    return gate.evaluate(producerRequest(proposal, [], [first, second]));
+  };
+  assert.equal((await decide()).decision, "rejected");
+  await assert.rejects(decide(failing), new RegExp(`missing.*${failing.id}`));
+  await assert.rejects(decide(first), new RegExp(`missing.*${first.id}`));
+  await assert.rejects(decide(proposal), new RegExp(`missing.*${proposal.id}`));
 });

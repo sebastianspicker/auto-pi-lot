@@ -49,8 +49,8 @@ that depend on `core`.
 ## Pull requests
 
 - Keep changes focused and describe how changed behavior was checked.
-- Changes to wire formats or run semantics need a short written rationale in the pull
-  request: the context, the decision and its consequences.
+- Changes to wire formats or run semantics need a short decision record in
+  [docs/decisions](docs/decisions/README.md): the context, the decision and its consequences.
 - Don't mark a work package as implemented without evidence; see the
   [roadmap](docs/roadmap.md).
 - Never commit credentials, transcripts or local runtime state.

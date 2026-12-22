@@ -1,3 +1,4 @@
+import { constants } from "node:fs";
 import { open, readdir } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 
@@ -51,8 +52,10 @@ const message = (error: unknown): string => (error instanceof Error ? error.mess
 
 /** The first complete record of a journal file, read without loading the whole file. */
 async function firstEvent(path: string): Promise<JournalEvent> {
-  const handle = await open(path, "r");
+  // Non-blocking: a named pipe would otherwise keep the listing waiting for a writer.
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
+    if (!(await handle.stat()).isFile()) throw new Error("not a regular file");
     const buffer = Buffer.alloc(MAX_RECORD_BYTES + 1);
     const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
     const end = buffer.subarray(0, bytesRead).indexOf(0x0a);

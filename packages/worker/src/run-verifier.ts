@@ -32,10 +32,10 @@ export class WorkspaceVerifier implements RunVerifier {
     this.#options = options;
   }
 
-  verify(runId: string): Promise<RunVerificationResult> {
+  verify(runId: string, lastProposal?: string): Promise<RunVerificationResult> {
     if (this.#runId !== undefined && this.#runId !== runId) throw new Error("A verifier belongs to one run");
     this.#runId = runId;
-    this.#pending ??= this.#verify(runId);
+    this.#pending ??= this.#verify(runId, lastProposal);
     return this.#pending;
   }
 
@@ -48,7 +48,20 @@ export class WorkspaceVerifier implements RunVerifier {
     await this.#pending;
   }
 
-  async #verify(runId: string): Promise<RunVerificationResult> {
+  /**
+   * Why `sourceDigest` is not the tree the last accepted result recorded, or null when it is.
+   * Reviews judged that tree and are not repeated here, so an edit made since (between a crash and
+   * the resume, or by a process an attempt left behind) would end up in a success nobody reviewed.
+   */
+  async #staleTree(runId: string, lastProposal: string, sourceDigest: string): Promise<string | null> {
+    const records = await this.#options.evidence.listForRun(runId, () => undefined);
+    const last = records.find((record) => record.id === lastProposal);
+    if (last?.kind !== "proposal") return `The record of the last accepted result ${lastProposal} cannot be read`;
+    if (last.resultRevision === sourceDigest) return null;
+    return "The source changed after the last accepted result (staging or committing a deletion counts too), so its checks and reviews no longer apply; start a new run";
+  }
+
+  async #verify(runId: string, lastProposal: string | undefined): Promise<RunVerificationResult> {
     const { checks, evidence, artifacts, workspace } = this.#options;
     const fingerprint =
       this.#options.fingerprint ?? ((root: string) => fingerprintWorkspace(root, { cache: this.#fingerprintCache }));
@@ -61,7 +74,9 @@ export class WorkspaceVerifier implements RunVerifier {
         if (checks.length === 0)
           this.#options.log?.("final verification: no deterministic checks configured; checking source stability only");
         sourceDigest = await fingerprint(workspace);
-        for (const profile of checks) {
+        const stale = lastProposal === undefined ? null : await this.#staleTree(runId, lastProposal, sourceDigest);
+        if (stale !== null) reasons.push(stale);
+        for (const profile of stale === null ? checks : []) {
           if (this.#abort.signal.aborted) break;
           this.#options.log?.(`final check ${profile.id}`);
           const receipt = await execute(profile, {

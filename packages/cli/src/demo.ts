@@ -35,6 +35,7 @@ export const demoGraphInput: GraphSpec = {
   ],
   edges: [
     { from: "implement", to: "verify", condition: "result_ready" },
+    { from: "implement", to: "review", condition: "result_ready" },
     { from: "verify", to: "review", condition: "accepted" },
   ],
 };

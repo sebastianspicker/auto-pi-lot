@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, mkdtemp, readFile, rm, stat, symlink, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import test from "node:test";
@@ -363,12 +363,15 @@ test("a symlink at the run's path is never followed", { skip: process.platform =
   await withDir(async (dir) => {
     const store = new FileJournalStore(join(dir, "journals"));
     await store.append(event("other", 1));
-    const target = join(dir, "target.txt");
-    await writeFile(target, "untouched\n", "utf8");
+    // The target is a valid journal of this very run: only the link itself can be the reason to refuse.
+    const outside = new FileJournalStore(join(dir, "outside"));
+    await outside.append(event("r", 1));
+    const target = outside.pathFor("r");
+    const before = await readFile(target, "utf8");
     await symlink(target, store.pathFor("r"));
-    await assert.rejects(store.read("r"));
-    await assert.rejects(store.append(event("r", 1)));
-    assert.equal(await readFile(target, "utf8"), "untouched\n");
+    await assert.rejects(store.read("r"), { code: "ELOOP" });
+    await assert.rejects(store.append(event("r", 2)), { code: "ELOOP" });
+    assert.equal(await readFile(target, "utf8"), before);
   });
 });
 
@@ -408,5 +411,46 @@ test("records are bounded by MAX_RECORD_BYTES", async () => {
     await assert.rejects(store.read("long"), /MAX_RECORD_BYTES/);
     await appendFile(store.pathFor("longtail"), "x".repeat(MAX_RECORD_BYTES + 1), "utf8");
     await assert.rejects(store.read("longtail"), JournalCorruptError);
+  });
+});
+
+test("journals are private to their owner", {
+  skip: process.platform === "win32",
+}, async () => {
+  await withDir(async (dir) => {
+    const store = new FileJournalStore(join(dir, "journals"));
+    await store.append(event("r", 1));
+    assert.equal((await stat(store.pathFor("r"))).mode & 0o777, 0o600);
+    assert.equal((await stat(join(dir, "journals"))).mode & 0o777, 0o700);
+  });
+});
+
+test("a complete record without its newline was never acknowledged and is dropped", async () => {
+  await withDir(async (dir) => {
+    const store = new FileJournalStore(dir);
+    await store.append(event("r", 1));
+    await store.append(event("r", 2));
+    const { size } = await stat(store.pathFor("r"));
+    await truncate(store.pathFor("r"), size - 1);
+    const read = await new FileJournalStore(dir).read("r");
+    assert.equal(read.tornTail, true);
+    assert.equal(read.events.length, 1);
+  });
+});
+
+test("a store that read a run refuses to append once another writer has continued it", async () => {
+  await withDir(async (dir) => {
+    const first = new FileJournalStore(dir);
+    await first.append(event("r", 1));
+    const second = new FileJournalStore(dir);
+    await second.read("r");
+    await first.append(event("r", 2));
+    await assert.rejects(second.append(event("r", 3)), /another writer/);
+    assert.equal((await first.read("r")).events.length, 2);
+    const copy = new FileJournalStore(join(dir, "copy"));
+    await copy.append(event("x", 1));
+    await copyFile(first.pathFor("r"), copy.pathFor("r"));
+    await copy.read("r");
+    await copy.append(event("r", 3));
   });
 });

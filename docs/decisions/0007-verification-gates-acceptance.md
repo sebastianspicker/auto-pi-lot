@@ -78,6 +78,14 @@ keeps its acceptance when one of its verifying nodes is later invalidated throug
 producer, so a defect that verifying node finds on its re-run can no longer repair the
 producer. Revoking an acceptance, and invalidating what consumed it, is a follow-up.
 
+The consequence is that such a run can end `succeeded` although the last review of one of its
+results failed. Since 2026-12-22 `lintGraph` warns about every plan in which this can happen: with
+`checker_with_many_candidates` when the checker reviews several producers, otherwise with
+`losable_review`. `run` refuses warnings for real workers. An `accepted` edge from the node that can
+still be rejected to the checker removes the case. Where that edge would close a circle, the warning
+says so and the plan has to be split. The seeded simulation checks that a plan without
+the warning never loses an accepted review. With `--allow-warnings` the limitation stands.
+
 Host policy, not reducer logic: items 4, 9 and 10 of decision 0005. That covers interpreting
 check and review receipts, review agreement, counterexamples as required checks, and the failure
 category taken from the rejecting receipt. The reducer still records `review_rejected`.

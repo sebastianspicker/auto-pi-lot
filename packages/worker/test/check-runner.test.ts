@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -22,6 +22,7 @@ import {
   checkDefinitionDigest,
   isInsideRoot,
   parseTestCount,
+  pinCheck,
   type RunCheckInput,
   runCheck,
   type SpawnLike,
@@ -419,7 +420,10 @@ test("a pinned npm script whose body changed is not run", async (t) => {
   assert.equal(receipt.outcome, "error");
   assert.equal(receipt.exitCode, null);
   assert.equal(calls.length, 0);
-  assert.match(log, /check not run: the package\.json scripts or config, or an \.npmrc, changed since the run started/);
+  assert.match(
+    log,
+    /check not run: the scripts, config, name or workspaces of a pinned package\.json, or an \.npmrc, changed/,
+  );
 });
 
 test("a pinned `npm test` is refused after scripts.test changes", async (t) => {
@@ -510,4 +514,235 @@ test("checkDefinitionDigest pins every npm profile the same way and ignores othe
   // The digest does not depend on where the workspace lives.
   const copy = await pinnedWorkspace(t);
   assert.equal(await checkDefinitionDigest(copy, pinnedProfile), viaRun);
+});
+
+const posix = { skip: process.platform === "win32" };
+const NOTHING_SPAWNED = "a refused check spawns nothing";
+
+/** Pins `check` in a workspace with these files, applies `change`, and runs the pinned check. */
+async function afterChange(
+  files: Record<string, unknown>,
+  check: Omit<CheckProfile, "id">,
+  change: (root: string) => Promise<void>,
+) {
+  const root = await mkdtemp(path.join(tmpdir(), "apl-pin-rules-"));
+  const write = async (name: string, content: unknown) => {
+    await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+    await writeFile(path.join(root, name), JSON.stringify(content));
+  };
+  for (const [name, content] of Object.entries(files)) await write(name, content);
+  const pinned = await pinCheck(root, { id: "unit", ...check });
+  await change(root);
+  const artifacts = new MemoryArtifacts();
+  const { spawn, calls } = fakeSpawn((child) => {
+    child.emit("exit", 0, null);
+    child.emit("close", 0, null);
+  });
+  const receipt = await runCheck(pinned, inputFor(artifacts, { workspace: root, spawn }));
+  return { outcome: receipt.outcome, spawned: calls.length };
+}
+
+test("a check directory swapped for a link below another package.json is refused", posix, async () => {
+  const result = await afterChange(
+    { "package.json": { scripts: { test: "exit 1" } }, "sub/keep.json": {} },
+    { command: "npm", args: ["test"], cwd: "sub" },
+    async (root) => {
+      await rename(path.join(root, "sub"), path.join(root, "moved"));
+      await mkdir(path.join(root, "other", "deep"), { recursive: true });
+      await writeFile(path.join(root, "other", "package.json"), JSON.stringify({ scripts: { test: "true" } }));
+      await symlink(path.join("other", "deep"), path.join(root, "sub"));
+    },
+  );
+  assert.deepEqual(result, { outcome: "error", spawned: 0 }, NOTHING_SPAWNED);
+});
+
+test("a check directory a task still has to create can be pinned", async () => {
+  const result = await afterChange(
+    { "package.json": { scripts: { test: "true" } } },
+    { command: "npm", args: ["test"], cwd: "packages/new" },
+    async (root) => {
+      await mkdir(path.join(root, "packages", "new"), { recursive: true });
+    },
+  );
+  assert.deepEqual(result, { outcome: "pass", spawned: 1 });
+});
+
+test("scripts a pinned script reaches through npm workspaces are pinned; a new package is not a change", async () => {
+  const root = { workspaces: ["packages/*"], scripts: { test: "npm run test --workspaces" } };
+  const files = {
+    "package.json": root,
+    "packages/a/package.json": { name: "a", scripts: { test: "node --test" } },
+  };
+  const all = { command: "npm", args: ["test"] };
+  const write = (name: string, content: unknown) => async (dir: string) => {
+    await mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+    await writeFile(path.join(dir, name), JSON.stringify(content));
+  };
+  const refused = { outcome: "error", spawned: 0 };
+  const edited = write("packages/a/package.json", { name: "a", scripts: { test: "true" } });
+  assert.deepEqual(await afterChange(files, all, edited), refused, "an edited package script");
+  const dropped = write("package.json", { ...root, workspaces: ["packages/b"] });
+  assert.deepEqual(await afterChange(files, all, dropped), refused, "a package dropped from the workspaces");
+  const added = write("packages/b/package.json", { name: "b", scripts: { test: "node --test" } });
+  assert.deepEqual(await afterChange(files, all, added), { outcome: "pass", spawned: 1 }, "an added package");
+  const plain = { ...files, "package.json": { ...root, scripts: { test: "node --test" } } };
+  assert.deepEqual(await afterChange(plain, all, edited), { outcome: "pass", spawned: 1 }, "no script uses them");
+  const flag = { command: "npm", args: ["run", "test", "-w", "a"] };
+  assert.deepEqual(await afterChange(plain, flag, edited), refused, "the check itself names a workspace");
+});
+
+test("a check whose output stays open after its exit keeps its result and lets go of the pipes", async () => {
+  const artifacts = new MemoryArtifacts();
+  const destroyed: string[] = [];
+  const { spawn, child } = fakeSpawn((running) => running.emit("exit", 0, null));
+  Object.assign(child.stdout, { destroy: () => destroyed.push("stdout") });
+  Object.assign(child.stderr, { destroy: () => destroyed.push("stderr") });
+  const receipt = await runCheck({ ...profile, timeoutMs: 200 }, inputFor(artifacts, { spawn }));
+  assert.deepEqual([receipt.outcome, receipt.exitCode], ["pass", 0], "it had finished before the deadline");
+  assert.deepEqual(destroyed, ["stdout", "stderr"]);
+});
+
+test("a count no program can have printed honestly is no count, and does not break the check", async () => {
+  assert.equal(parseTestCount("# pass 99999999999999999999999\n# fail 0\n"), null);
+  assert.deepEqual(parseTestCount("# pass 3\n# fail 0\n"), { passed: 3, failed: 0, skipped: 0 });
+});
+
+test("a missing working directory is named, not blamed on the command", async () => {
+  const workspace = await mkdtemp(path.join(tmpdir(), "apl-no-cwd-"));
+  const artifacts = new MemoryArtifacts();
+  const receipt = await runCheck(
+    { id: "unit", command: process.execPath, args: ["-e", ""], cwd: "not/there" },
+    { ...inputFor(artifacts), workspace },
+  );
+  assert.equal(receipt.outcome, "error");
+  assert.match(artifacts.text(receipt.logArtifactIds[0]), /working directory .*not.there does not exist/);
+});
+
+const REFUSED = { outcome: "error", spawned: 0 };
+const RAN = { outcome: "pass", spawned: 1 };
+const writeJson = (name: string, content: unknown) => async (root: string) => {
+  await mkdir(path.dirname(path.join(root, name)), { recursive: true });
+  await writeFile(path.join(root, name), JSON.stringify(content));
+};
+const memberOf = (name: string, test = "node --test") => ({ name, scripts: { test } });
+
+test("a package cannot be taken out of the workspaces, but a new one may be added", async () => {
+  const scripts = { test: "npm run test --workspaces" };
+  const check = { command: "npm", args: ["test"] };
+  const cases: [string, string[], string[], object][] = [
+    ["negation first", ["packages/*"], ["!packages/a", "packages/*"], REFUSED],
+    ["negation last", ["packages/*"], ["packages/*", "!packages/a"], REFUSED],
+    ["entry removed", ["packages/a", "packages/b"], ["packages/b"], REFUSED],
+    ["entry added", ["packages/a", "packages/b"], ["packages/a", "packages/b", "packages/new"], RAN],
+  ];
+  for (const [name, before, after, expected] of cases) {
+    const files = {
+      "package.json": { workspaces: before, scripts },
+      "packages/a/package.json": memberOf("a"),
+      "packages/b/package.json": memberOf("b"),
+    };
+    const change = writeJson("package.json", { workspaces: after, scripts });
+    assert.deepEqual(await afterChange(files, check, change), expected, name);
+  }
+});
+
+test("a check inside a package is also tied to the packages it calls from there", async () => {
+  const files = {
+    "package.json": { workspaces: ["packages/*"], scripts: { lint: "eslint" } },
+    "packages/a/package.json": memberOf("a", "npm test -w b"),
+    "packages/b/package.json": memberOf("b"),
+  };
+  const check = { command: "npm", args: ["test"], cwd: "packages/a" };
+  const weakenB = writeJson("packages/b/package.json", memberOf("b", "true"));
+  const editRoot = writeJson("package.json", { workspaces: ["packages/*"], scripts: { lint: "true" } });
+  const addPackage = writeJson("packages/c/package.json", memberOf("c"));
+  assert.deepEqual(await afterChange(files, check, weakenB), REFUSED);
+  assert.deepEqual(await afterChange(files, check, editRoot), REFUSED);
+  assert.deepEqual(await afterChange(files, check, addPackage), RAN);
+});
+
+test("a pinned package replaced by a file is a change, not a crash", async () => {
+  const files = {
+    "package.json": { workspaces: ["packages/*"], scripts: { test: "npm test -ws" } },
+    "packages/a/package.json": memberOf("a"),
+  };
+  const replace = async (root: string) => {
+    await rename(path.join(root, "packages", "a"), path.join(root, "old"));
+    await writeFile(path.join(root, "packages", "a"), "a file");
+  };
+  assert.deepEqual(await afterChange(files, { command: "npm", args: ["test"] }, replace), REFUSED);
+});
+
+test("a new package cannot take over the name of a pinned one", async () => {
+  const files = {
+    "package.json": { workspaces: ["packages/*"], scripts: {} },
+    "packages/a/package.json": memberOf("a"),
+  };
+  const check = { command: "npm", args: ["test", "-w", "a"] };
+  const takeOver = async (root: string) => {
+    await writeJson("packages/a/package.json", memberOf("a-old"))(root);
+    await writeJson("packages/z/package.json", memberOf("a", "true"))(root);
+  };
+  assert.deepEqual(await afterChange(files, check, takeOver), REFUSED);
+});
+
+test("the use of workspaces is recognised however the script spells it", async () => {
+  const weaken = writeJson("packages/a/package.json", memberOf("a", "true"));
+  const outcome = (test: string, workspaces: string[] = ["packages/*"]) =>
+    afterChange(
+      {
+        "package.json": { workspaces, scripts: { test } },
+        "packages/a/package.json": memberOf("a"),
+        "packages/README.md": "a file next to the packages",
+      },
+      { command: "npm", args: ["test"] },
+      weaken,
+    );
+  for (const script of [
+    "npm test --workspaces&&npm run lint",
+    "npm test -ws; echo done",
+    "(npm test --workspaces)",
+    'concurrently "npm run lint" "npm test -ws"',
+    "npm test --workspace=a",
+    "npm_config_workspaces=true npm test",
+    'npm run "test unit" -w a',
+  ]) {
+    assert.deepEqual(await outcome(script), REFUSED, script);
+  }
+  for (const pattern of [
+    "/packages/*",
+    "./packages/*",
+    ".//packages/*",
+    "!!packages/a",
+    "packages/*/",
+    "packages/**",
+  ]) {
+    assert.deepEqual(await outcome("npm test -ws", [pattern]), REFUSED, pattern);
+  }
+  // Other tools have a `-w` of their own: the packages stay free there.
+  for (const script of [
+    "prettier -w . ; node --test",
+    "tsc -w",
+    "node --test",
+    'concurrently "npm run server" "tsc -w"',
+  ]) {
+    assert.deepEqual(await outcome(script), RAN, script);
+  }
+});
+
+test("workspaces switched on in .npmrc, and packages behind a link, are pinned too", posix, async () => {
+  const weaken = writeJson("real/a/package.json", memberOf("a", "true"));
+  const root = await mkdtemp(path.join(tmpdir(), "apl-pin-linked-"));
+  await writeJson("package.json", { workspaces: ["packages/*"], scripts: { test: "npm test" } })(root);
+  await writeJson("real/a/package.json", memberOf("a"))(root);
+  await mkdir(path.join(root, "packages"));
+  await symlink(path.join("..", "real", "a"), path.join(root, "packages", "a"));
+  const check = { id: "unit", command: "npm", args: ["test"] };
+  assert.equal((await pinCheck(root, check)).workspaces, undefined, "nothing here uses workspaces");
+  await writeFile(path.join(root, ".npmrc"), "fund=false\nworkspaces = true\n");
+  const pinned = await pinCheck(root, check);
+  assert.deepEqual(pinned.workspaces, { patterns: ["packages/*"], packages: ["packages/a"] });
+  assert.equal(await checkDefinitionDigest(root, pinned), pinned.definitionDigest);
+  await weaken(root);
+  assert.notEqual(await checkDefinitionDigest(root, pinned), pinned.definitionDigest);
 });

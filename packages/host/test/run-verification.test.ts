@@ -258,3 +258,69 @@ test("manifest final-only checks cannot be omitted from a passing result", async
   await assert.rejects(host.completion, /Final verification result was refused/);
   assert.equal(replay((await journal.read(graph.runId)).events).state.status, "verifying");
 });
+
+test("a run that crashed while cancelling its verification resumes without running the checks", async () => {
+  const saved = new MemoryJournalStore();
+  let reached: () => void = () => undefined;
+  const verifying = new Promise<void>((resolve) => {
+    reached = resolve;
+  });
+  const ports = { journal: saved, worker: new ScriptedWorker(), gate: new ScriptedGate() };
+  const host = await RunHost.start(
+    {
+      ...ports,
+      verifier: {
+        verify() {
+          reached();
+          return new Promise(() => undefined);
+        },
+        cancel() {},
+      },
+    },
+    graph,
+    policy,
+  );
+  await verifying;
+  await host.cancel("operator");
+  const calls: string[] = [];
+  const recovered = await RunHost.resume(
+    {
+      ...ports,
+      verifier: {
+        async verify() {
+          calls.push("verify");
+          return passed;
+        },
+        cancel() {
+          calls.push("cancel");
+        },
+      },
+    },
+    graph.runId,
+  );
+  assert.equal(await recovered.completion, "cancelled");
+  assert.deepEqual(calls, ["cancel", "verify"]);
+});
+
+test("the verifier is told the last result the run accepted", async () => {
+  const seen: (string | undefined)[] = [];
+  const host = await RunHost.start(
+    {
+      journal: new MemoryJournalStore(),
+      worker: new ScriptedWorker(),
+      gate: new ScriptedGate(),
+      verifier: {
+        async verify(_runId, lastProposal) {
+          seen.push(lastProposal);
+          return passed;
+        },
+        cancel() {},
+      },
+    },
+    graph,
+    policy,
+  );
+  assert.equal(await host.completion, "succeeded");
+  const last = host.events.filter((event) => event.type === "result_proposed").at(-1);
+  assert.deepEqual(seen, [last?.proposalDigest]);
+});

@@ -1,5 +1,6 @@
-import { parseDto, type ValidationIssue } from "../wire.js";
+import { limitIssues, parseDto, type ValidationIssue } from "../wire.js";
 import { type GraphSpec, GraphSpecSchema } from "./spec.js";
+import { waitGraph } from "./waits.js";
 
 declare const validatedGraphBrand: unique symbol;
 /** Only `validateGraph` produces this brand; it certifies structural and semantic checks passed. */
@@ -106,41 +107,23 @@ function stronglyConnectedComponents(adjacency: readonly (readonly number[])[]):
 
 /**
  * Every `result_ready` edge `P -> V` (`V` verifies `P`) on which the reducer would deadlock:
- * `V`'s acceptance waits for `P`'s acceptance while `P`'s acceptance waits for `V`'s. Over the
- * wait-for graph of the events "result of N" (`R:N`) and "acceptance of N" (`A:N`): `A:N`
- * requires `R:N` and `A:V` for each verifying node `V` of `N`; `R:N` requires `R:P` for each
- * `result_ready` producer `P` and `A:P` for each `accepted` producer `P`. The edge deadlocks
- * exactly when its requirement `A:P -> A:V` lies on a cycle, that is, when `A:P` and `A:V` share
- * a strongly connected component. One linear pass over the wait-for graph finds them all. This
+ * `V`'s acceptance waits for `P`'s acceptance while `P`'s acceptance waits for `V`'s. The edge
+ * deadlocks exactly when its requirement "acceptance of `P` needs acceptance of `V`" lies on a
+ * cycle of the wait-for graph (`waitGraph`), that is, when both acceptances share a strongly
+ * connected component. One linear pass over the wait-for graph finds them all. This
  * replaces decision 0005's path rule (item 1), which also rejected graphs that cannot deadlock.
  *
  * Only meaningful on an acyclic graph with known endpoints.
  */
-function findVerifierWaits(graph: GraphSpec, nodeIds: ReadonlySet<string>): ValidationIssue[] {
-  // Vertex `2i` is the acceptance of node `i`, vertex `2i + 1` its result.
-  const position = new Map<string, number>();
-  for (const nodeId of nodeIds) position.set(nodeId, position.size);
-  const requires = Array.from({ length: position.size * 2 }, (_, vertex) => (vertex % 2 === 0 ? [vertex + 1] : []));
-  const usable = (edge: GraphSpec["edges"][number]): boolean =>
-    position.has(edge.from) && position.has(edge.to) && edge.from !== edge.to;
-  for (const edge of graph.edges) {
-    if (!usable(edge)) continue;
-    const from = position.get(edge.from) as number;
-    const to = position.get(edge.to) as number;
-    if (edge.condition === "accepted") {
-      requires[to * 2 + 1]?.push(from * 2);
-    } else {
-      requires[to * 2 + 1]?.push(from * 2 + 1);
-      requires[from * 2]?.push(to * 2);
-    }
-  }
+function findVerifierWaits(graph: GraphSpec): ValidationIssue[] {
+  const { position, requires } = waitGraph(graph);
   const component = stronglyConnectedComponents(requires);
 
   const issues: ValidationIssue[] = [];
   graph.edges.forEach((edge, index) => {
-    if (edge.condition !== "result_ready" || !usable(edge)) return;
-    const from = position.get(edge.from) as number;
-    const to = position.get(edge.to) as number;
+    const from = position.get(edge.from);
+    const to = position.get(edge.to);
+    if (edge.condition !== "result_ready" || from === undefined || to === undefined || from === to) return;
     if (component[from * 2] !== component[to * 2]) return;
     issues.push({
       code: "verifier_waits_for_acceptance",
@@ -152,8 +135,9 @@ function findVerifierWaits(graph: GraphSpec, nodeIds: ReadonlySet<string>): Vali
 }
 
 /**
- * Never throws on any input. Collects every semantic issue rather than stopping at
- * the first: duplicate identities, unreachable endpoints, self/duplicate edges,
+ * Never throws on anything `JSON.parse` can return, nor on other plain data. Collects semantic
+ * issues (at most `MAX_ISSUES`) rather than stopping at the first: duplicate identities, unreachable
+ * endpoints, self/duplicate edges,
  * cycles, ownership-by-depth shape, the depth-2 delegation ceiling, and (on an acyclic graph)
  * verifying nodes that would wait for their producer's acceptance.
  */
@@ -163,7 +147,8 @@ export function validateGraph(
   const parsed = parseDto(GraphSpecSchema, input);
   if (!parsed.ok) return { ok: false, issues: parsed.issues };
 
-  const graph = parsed.value;
+  // Drops optional keys given as `undefined`: a graph is hashed, and `undefined` has no canonical form.
+  const graph = JSON.parse(JSON.stringify(parsed.value)) as GraphSpec;
   const issues: ValidationIssue[] = [];
 
   if (graph.depth === 0 && graph.ownerNodeId !== undefined) {
@@ -228,9 +213,9 @@ export function validateGraph(
   for (const nodeId of cycleNodes) {
     issues.push({ code: "cycle", path: ["nodes"], message: `Graph contains a cycle at ${nodeId}` });
   }
-  if (cycleNodes.length === 0) issues.push(...findVerifierWaits(graph, nodeIds));
+  if (cycleNodes.length === 0) for (const issue of findVerifierWaits(graph)) issues.push(issue);
 
-  if (issues.length > 0) return { ok: false, issues };
+  if (issues.length > 0) return { ok: false, issues: limitIssues(issues) };
   return { ok: true, graph: graph as ValidatedGraph };
 }
 

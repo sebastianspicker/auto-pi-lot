@@ -27,10 +27,20 @@ export type CheckProfile = z.infer<typeof CheckProfileSchema>;
 
 /**
  * A check profile as pinned in an execution manifest. `definitionDigest` fingerprints what an
- * `npm run <script>` check runs at admission; set only in an execution manifest, never in
- * auto-pi-lot.json.
+ * `npm` check runs at admission. `workspaces` holds what its scripts can reach through npm
+ * workspaces: the patterns of the `package.json` and the package directories found then, so that a
+ * package added later is not mistaken for a change. Both are set only in an execution manifest,
+ * never in auto-pi-lot.json.
  */
-const PinnedCheckProfileSchema = CheckProfileSchema.extend({ definitionDigest: IdSchema.optional() });
+const PinnedCheckProfileSchema = CheckProfileSchema.extend({
+  definitionDigest: IdSchema.optional(),
+  workspaces: z
+    .strictObject({
+      patterns: z.array(z.string().max(4096)).max(1000),
+      packages: z.array(z.string().min(1).max(4096)).max(10_000),
+    })
+    .optional(),
+});
 export type PinnedCheckProfile = z.infer<typeof PinnedCheckProfileSchema>;
 
 /** A pinned model route for the real worker: provider and model id as the SDK's registry names them. */

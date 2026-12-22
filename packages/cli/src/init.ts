@@ -13,6 +13,7 @@ import {
 
 import { parseFlags } from "./args.js";
 import { CONFIG_FILE, PLAN_FILE, RUNTIME_DIR } from "./paths.js";
+import { shellWord } from "./restore.js";
 import { checkWorkspace } from "./run.js";
 import { readJsonFile } from "./validate.js";
 
@@ -41,7 +42,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 /** One `npm run <script>` profile per well-known script in the workspace's package.json. Data only: never run. */
 async function discoverChecks(workspace: string): Promise<CheckProfile[]> {
-  const read = await readJsonFile(join(workspace, "package.json"));
+  const path = join(workspace, "package.json");
+  if ((await kindOf(path)) === "missing") return [];
+  const read = await readJsonFile(path);
+  if (!read.ok) console.error(`${read.error}; no checks were added to ${CONFIG_FILE}`);
   if (!read.ok || !isRecord(read.value) || !isRecord(read.value.scripts)) return [];
   const scripts = read.value.scripts;
   const profiles: CheckProfile[] = [];
@@ -67,6 +71,12 @@ function stamp(now: Date): string {
     .replace("T", "-");
 }
 
+/** The directory's name as the start of an id: `/graph` takes no spaces, and an id has at most 256 characters. */
+function idFrom(name: string): string {
+  const slug = name.replace(/[^\p{L}\p{N}._]+/gu, "-").replace(/^-+|-+$/g, "");
+  return slug.slice(0, 200) || "workspace";
+}
+
 async function kindOf(path: string): Promise<"missing" | "file" | "other"> {
   try {
     return (await lstat(path)).isFile() ? "file" : "other";
@@ -79,13 +89,13 @@ async function kindOf(path: string): Promise<"missing" | "file" | "other"> {
 async function ignoreRuntimeDir(workspace: string): Promise<boolean> {
   const path = join(workspace, ".gitignore");
   const line = `${RUNTIME_DIR}/`;
-  let current = "";
-  try {
-    if (!(await lstat(path)).isFile()) return false;
-    current = await readFile(path, "utf8");
-  } catch {
-    current = "";
+  const kind = await kindOf(path);
+  if (kind === "other") {
+    // Never written through: a link may lead anywhere. Without the entry, git would record the journal.
+    console.error(`${path} is not a regular file; add ${line} to it yourself`);
+    return false;
   }
+  const current = kind === "file" ? await readFile(path, "utf8") : "";
   const present = current.split(/\r?\n/).some((entry) => entry.trim() === line || entry.trim() === RUNTIME_DIR);
   if (present) return false;
   const prefix = current.length === 0 || current.endsWith("\n") ? "" : "\n";
@@ -125,7 +135,7 @@ export async function runInit(args: readonly string[]): Promise<number> {
 
   const checks = await discoverChecks(workspace);
   const checkIds = checks.map((check) => check.id);
-  const name = basename(workspace) || "workspace";
+  const name = idFrom(basename(workspace));
   const config: ProjectConfig = {
     schemaVersion: 1,
     checks,
@@ -181,6 +191,9 @@ export async function runInit(args: readonly string[]): Promise<number> {
   console.log(
     JSON.stringify({ mode: "init", config: configPath, plan: planPath, checks: checkIds, gitignored }, null, 2),
   );
-  console.error("Edit auto-pi-lot.plan.json, then: auto-pi-lot run --worker pi --graph auto-pi-lot.plan.json");
+  const here = parsed.options.workspace === null;
+  const target = here ? PLAN_FILE : shellWord(planPath);
+  const where = here ? "" : `--workspace ${shellWord(workspace)} `;
+  console.error(`Edit ${here ? PLAN_FILE : planPath}, then: auto-pi-lot run --worker pi ${where}--graph ${target}`);
   return 0;
 }

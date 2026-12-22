@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
+import { posix, win32 } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
@@ -48,6 +49,8 @@ interface GraphCommandDeps {
   /** Returns the path of the CLI entry point. Defaults to `AUTO_PI_LOT_CLI`, else the sibling package build. */
   readonly cliPath?: () => string;
   readonly env?: NodeJS.ProcessEnv;
+  /** The executable Pi runs under. Defaults to `process.execPath`. */
+  readonly execPath?: string;
   /** Time limit for `status` and `inspect` children, in milliseconds. Defaults to 30 s. */
   readonly readTimeoutMs?: number;
 }
@@ -64,7 +67,39 @@ const defaultSpawn: GraphSpawn = (command, args, options) =>
     env: options.env,
     shell: false,
     stdio: ["ignore", "pipe", "pipe"],
+    // Closing the terminal signals Pi's whole process group. The CLI would count that and the SIGINT
+    // Pi then sends as two interrupts, exit at once and keep its locks.
+    detached: process.platform !== "win32",
   });
+
+/** The compiled Pi binary is its own executable: started with a script path it would open another Pi. */
+function nodeFor(execPath: string): string {
+  const name = (execPath.includes("\\") ? win32 : posix).basename(execPath);
+  return /^(node(js)?|bun)(\.exe)?$/i.test(name) ? execPath : "node";
+}
+
+/** Text from files and child processes, safe to show: every control character except newline and tab is spelled out. */
+function printable(value: string): string {
+  return Array.from(value, (char) => {
+    const code = char.charCodeAt(0);
+    const control = code < 0x20 || (code >= 0x7f && code <= 0x9f);
+    return control && char !== "\n" && char !== "\t" ? `\\x${code.toString(16).padStart(2, "0")}` : char;
+  }).join("");
+}
+
+type SafeUi = Pick<ExtensionCommandContext["ui"], "notify" | "setStatus"> & {
+  setWidget(key: string, lines: string[] | undefined): void;
+};
+
+/** Pi's UI, reached only through `printable`. Captured once: Pi's `ctx.ui` getter throws after a session is replaced. */
+function safeUi(ctx: ExtensionCommandContext): SafeUi {
+  const { ui } = ctx;
+  return {
+    notify: (message, level) => ui.notify(printable(message), level),
+    setStatus: (key, status) => ui.setStatus(key, status === undefined ? undefined : printable(status)),
+    setWidget: (key, lines) => ui.setWidget(key, lines?.map(printable)),
+  };
+}
 
 const hasControlCharacter = (value: string): boolean => {
   for (const char of value) {
@@ -110,6 +145,7 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
   const cliPath =
     deps.cliPath ?? (() => env.AUTO_PI_LOT_CLI ?? fileURLToPath(new URL("../../cli/dist/index.js", import.meta.url)));
   const readTimeoutMs = deps.readTimeoutMs ?? READ_TIMEOUT_MS;
+  const node = nodeFor(deps.execPath ?? process.execPath);
   let active: {
     readonly child: GraphChild;
     readonly label: string;
@@ -155,7 +191,9 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
         clearTimeout(timer);
         resolve(result);
       };
-      const child = startChild(process.execPath, [cli, ...args], { cwd, env });
+      const child = startChild(node, [cli, ...args], { cwd, env });
+      child.stdout?.setEncoding("utf8");
+      child.stderr?.setEncoding("utf8");
       const timer = setTimeout(() => {
         child.kill("SIGTERM");
         finish({ code: null, stdout, stderr: `${stderr}timed out after ${readTimeoutMs / 1000} s` });
@@ -172,9 +210,12 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
   }
 
   function start(ctx: ExtensionCommandContext, cliArgs: readonly string[], label: string): void {
+    // `pi -p` quits when the command returns, and quitting cancels the run. Pi prints this error.
+    if (!ctx.hasUI)
+      throw new Error("/graph run and /graph resume need an interactive Pi; use the auto-pi-lot CLI here");
     // Pi's `ctx.ui` getter throws once the session is replaced or shut down, and the child's
     // events arrive later: capture the UI now, and never let a UI call throw from a listener.
-    const ui = ctx.ui;
+    const ui = safeUi(ctx);
     const { notify } = ui;
     const show = (call: () => void): void => {
       try {
@@ -189,7 +230,9 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
     }
     const cli = resolveCli(notify);
     if (cli === null) return;
-    const child = startChild(process.execPath, [cli, ...cliArgs], { cwd: ctx.cwd, env });
+    const child = startChild(node, [cli, ...cliArgs], { cwd: ctx.cwd, env });
+    child.stdout?.setEncoding("utf8");
+    child.stderr?.setEncoding("utf8");
     active = { child, label, interrupted: false, terminated: false };
     ui.setStatus(WIDGET_KEY, `graph: running ${label}`);
 
@@ -248,7 +291,7 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
   }
 
   async function status(ctx: ExtensionCommandContext): Promise<void> {
-    const { notify } = ctx.ui;
+    const { notify } = safeUi(ctx);
     const cli = resolveCli(notify);
     if (cli === null) return;
     const result = await runToCompletion(cli, ["status"], ctx.cwd);
@@ -271,7 +314,7 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
   }
 
   async function inspect(ctx: ExtensionCommandContext, runId: string): Promise<void> {
-    const { notify } = ctx.ui;
+    const { notify } = safeUi(ctx);
     const cli = resolveCli(notify);
     if (cli === null) return;
     const result = await runToCompletion(cli, ["inspect", runId], ctx.cwd);
@@ -296,7 +339,7 @@ export function createGraphCommand(deps: GraphCommandDeps = {}): GraphCommand {
   }
 
   async function handler(args: string, ctx: ExtensionCommandContext): Promise<void> {
-    const { notify } = ctx.ui;
+    const { notify } = safeUi(ctx);
     const [subcommand, ...rest] = args
       .trim()
       .split(/\s+/)

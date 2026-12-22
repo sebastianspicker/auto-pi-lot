@@ -341,3 +341,50 @@ test("a symlink is still recorded as its target with a cache", async () => {
     .digest("hex");
   assert.equal(cached, `sha256:${expected}`);
 });
+
+const posix = { skip: process.platform === "win32" };
+
+test("a tracked directory that became a file fingerprints as deleted, with and without a cache", posix, async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "apl-dir-to-file-"));
+  await writeFile(path.join(root, "dir"), "now a file");
+  const listFiles = async () => ["dir", "dir/a.txt"];
+  for (const cache of [undefined, createFingerprintCache()]) {
+    const snapshot = await snapshotWorkspace(root, { listFiles, ...(cache === undefined ? {} : { cache }) });
+    assert.deepEqual(
+      [...snapshot.entries],
+      [
+        ["dir", sha("now a file")],
+        ["dir/a.txt", "deleted"],
+      ],
+    );
+  }
+});
+
+test("a directory outside git is listed whatever language git speaks", posix, async () => {
+  // A stand-in git that is translated unless the C locale is asked for, like the real one.
+  const bin = await mkdtemp(path.join(tmpdir(), "apl-git-de-"));
+  await writeFile(
+    path.join(bin, "git"),
+    '#!/bin/sh\nif [ "$LC_ALL" = C ]; then echo "fatal: not a git repository" >&2; else echo "Schwerwiegend: Kein Git-Repository" >&2; fi\nexit 128\n',
+    { mode: 0o755 },
+  );
+  const root = await mkdtemp(path.join(tmpdir(), "apl-no-git-"));
+  await writeFile(path.join(root, "a.txt"), "a");
+  const before = { PATH: process.env.PATH, LC_ALL: process.env.LC_ALL };
+  Object.assign(process.env, { PATH: `${bin}:${before.PATH}`, LC_ALL: "de_DE.UTF-8" });
+  try {
+    assert.deepEqual(await listWorkspaceFiles(root), ["a.txt"]);
+  } finally {
+    process.env.PATH = before.PATH;
+    if (before.LC_ALL === undefined) delete process.env.LC_ALL;
+    else process.env.LC_ALL = before.LC_ALL;
+  }
+});
+
+test("a POSIX file name with a backslash is a file like any other", posix, async () => {
+  const root = path.resolve("/virtual/root");
+  const name = ".auto-pi-lot\\hidden.test.js";
+  const tree: FakeTree = { files: { [name]: "x", ".auto-pi-lot/state": "y" } };
+  const snapshot = await snapshotWorkspace(root, depsFor(root, tree, Object.keys(tree.files)));
+  assert.deepEqual([...snapshot.entries.keys()], [name]);
+});

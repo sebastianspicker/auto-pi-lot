@@ -552,7 +552,8 @@ function renderLog(scenario) {
           class: "line",
           "data-step": index,
           "data-focus": `step-${index}`,
-          "aria-expanded": String(open),
+          // A rejected event always shows its details, so it is no disclosure button.
+          "aria-expanded": rejected ? undefined : String(open),
           "aria-controls": open ? `detail-${step.index}` : undefined,
           "aria-current": selected ? "step" : undefined,
         },
@@ -679,7 +680,12 @@ async function main() {
   });
   document.addEventListener("keydown", (event) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.target instanceof HTMLElement && event.target.closest("input, textarea, select, pre")) return;
+    const target = event.target instanceof Element ? event.target : document.body;
+    if (target.closest("input, textarea, select, pre")) return;
+    // In a focused scroll area the arrow keys scroll.
+    if (target.matches(".graph-scroll, .matrix-scroll")) return;
+    // Single letters act only inside the trace: elsewhere they may belong to speech or browser shortcuts.
+    if ((event.key === "j" || event.key === "k") && target.closest("#trace") === null) return;
     const targets = {
       ArrowRight: view.step + 1,
       j: view.step + 1,

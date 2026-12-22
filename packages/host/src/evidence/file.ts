@@ -37,7 +37,7 @@ function hexOf(id: string): string {
   return match[1];
 }
 
-/** Writes `data` to `path` atomically: temp file, fsync, rename. An existing file is left as is. */
+/** Writes `data` to `path` atomically: temp file, fsync, rename. Callers check first whether it exists. */
 async function writeAtomic(directory: string, path: string, data: Uint8Array): Promise<void> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const temp = `${path}.tmp-${randomBytes(8).toString("hex")}`;
@@ -104,7 +104,11 @@ export class FileEvidenceStore implements EvidenceStore {
       await this.#load(path, valid.id);
       return valid.id;
     }
-    await writeAtomic(directory, path, new TextEncoder().encode(JSON.stringify(valid)));
+    const data = new TextEncoder().encode(JSON.stringify(valid));
+    if (data.byteLength > MAX_READ_BYTES) {
+      throw new Error(`Refusing to store an evidence record larger than ${MAX_READ_BYTES} bytes`);
+    }
+    await writeAtomic(directory, path, data);
     return valid.id;
   }
 
@@ -120,16 +124,25 @@ export class FileEvidenceStore implements EvidenceStore {
     return null;
   }
 
-  async listForRun(runId: string): Promise<readonly EvidenceRecord[]> {
+  async listForRun(
+    runId: string,
+    onUnreadable?: (id: string, error: Error) => void,
+  ): Promise<readonly EvidenceRecord[]> {
     const directory = this.#runDirectory(runId);
     const records: EvidenceRecord[] = [];
     for (const name of await this.#files(directory)) {
       const match = /^(?:proposal|check|review|acceptance)-([0-9a-f]{64})\.json$/.exec(name);
       if (match?.[1] === undefined) continue;
-      const record = await this.#load(join(directory, name), `sha256:${match[1]}`);
-      if (record.runId !== runId)
-        throw new EvidenceCorruptError(join(directory, name), `record belongs to run ${record.runId}`);
-      records.push(record);
+      const id = `sha256:${match[1]}`;
+      try {
+        const record = await this.#load(join(directory, name), id);
+        if (record.runId !== runId)
+          throw new EvidenceCorruptError(join(directory, name), `record belongs to run ${record.runId}`);
+        records.push(record);
+      } catch (error) {
+        if (onUnreadable === undefined) throw error;
+        onUnreadable(id, error instanceof Error ? error : new Error(String(error)));
+      }
     }
     return records.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   }
@@ -147,7 +160,8 @@ export class FileEvidenceStore implements EvidenceStore {
     try {
       return await readdir(directory);
     } catch (error) {
-      if (isMissing(error)) return [];
+      // A plain file beside the run directories is not one of them.
+      if (isMissing(error) || (error as NodeJS.ErrnoException).code === "ENOTDIR") return [];
       throw error;
     }
   }

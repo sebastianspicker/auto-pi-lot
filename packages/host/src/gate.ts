@@ -11,12 +11,13 @@ import {
   isCheckerRole,
   type ResultProposal,
   type ReviewReceipt,
+  readRunEvidence,
 } from "@auto-pi-lot/core";
 
 interface EvidenceGateOptions {
   readonly evidence: EvidenceStore;
   readonly clock?: () => Date;
-  /** Progress for the operator: why an attempt was rejected. The same reasons are in the acceptance record. */
+  /** Progress for the operator: why an attempt was rejected (also in the acceptance record), what was ignored. */
   readonly log?: (line: string) => void;
 }
 
@@ -70,30 +71,18 @@ export class EvidenceGate implements AcceptanceGate {
   }
 
   async evaluate(request: AcceptanceRequest): Promise<AcceptanceVerdict> {
-    const records = await this.#evidence.listForRun(request.runId);
-    const proposal = records.find(
-      (record): record is ResultProposal => record.kind === "proposal" && record.id === request.proposalDigest,
-    );
-    if (proposal === undefined) {
-      return {
-        decision: "rejected",
-        receiptIds: [],
-        reasons: [`no proposal record ${request.proposalDigest} for attempt ${request.attemptId}`],
-      };
-    }
     // Only records a journal-anchored proposal names are evidence.
-    const proposals = new Map<string, ResultProposal>();
-    for (const record of records) if (record.kind === "proposal") proposals.set(record.id, record);
-    const anchored = new Map<string, ResultProposal>(); // attempt id -> its journaled proposal record
-    for (const [attemptId, digest] of Object.entries(request.proposalsByAttempt)) {
-      const record = proposals.get(digest);
-      if (record !== undefined && record.attemptId === attemptId) anchored.set(attemptId, record);
-    }
-    const referencedReviews = new Set<string>();
-    for (const record of anchored.values()) for (const id of record.outputArtifactIds) referencedReviews.add(id);
+    const { records, anchored } = await readRunEvidence(
+      this.#evidence,
+      request.runId,
+      { ...request.proposalsByAttempt, [request.attemptId]: request.proposalDigest },
+      this.#log,
+    );
+    const proposal = anchored.get(request.attemptId) as ResultProposal; // The read throws when it is missing.
     const reviews = records.filter(
       (record): record is ReviewReceipt =>
-        record.kind === "review" && referencedReviews.has(record.id) && anchored.has(record.reviewerAttemptId),
+        record.kind === "review" &&
+        (anchored.get(record.reviewerAttemptId)?.outputArtifactIds.includes(record.id) ?? false),
     );
     const checks = records.filter(
       (record): record is CheckReceipt => record.kind === "check" && proposal.checkReceiptIds.includes(record.id),
@@ -158,10 +147,16 @@ export class EvidenceGate implements AcceptanceGate {
       ),
     );
     const valid = reviews
-      .filter((review) => review.reviewerAttemptId === request.attemptId && candidates.has(review.candidateAttemptId))
+      .filter(
+        (review) =>
+          review.reviewerAttemptId === request.attemptId &&
+          candidates.has(review.candidateAttemptId) &&
+          review.candidateDigest === request.proposalsByAttempt[review.candidateAttemptId],
+      )
       .sort(byId);
     // Every candidate needs its own review: one review does not vouch for the others.
-    if (new Set(valid.map((review) => review.candidateAttemptId)).size < candidates.size) {
+    const reviewed = new Set(valid.map((review) => review.candidateAttemptId));
+    if (candidates.size === 0 || reviewed.size < candidates.size) {
       return {
         decision: "rejected",
         checkIds: [],

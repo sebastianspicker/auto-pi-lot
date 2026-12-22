@@ -4,7 +4,7 @@ import { EvidenceCorruptError, FileArtifactStore } from "@auto-pi-lot/host";
 
 import { parseFlags } from "./args.js";
 import { runtimePaths } from "./paths.js";
-import { sanitizeLine } from "./run.js";
+import { sanitizeLine } from "./terminal.js";
 
 export const ARTIFACT_USAGE = "Usage: auto-pi-lot artifact <id> [--workspace <dir>]";
 

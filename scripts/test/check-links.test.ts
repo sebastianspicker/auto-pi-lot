@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,7 @@ import {
   findLinkTargets,
   findMarkdownFiles,
   isCheckableLink,
+  markdownFiles,
   stripAnchor,
 } from "../check-links.js";
 
@@ -152,4 +154,39 @@ test("findMarkdownFiles skips symlinks and .auto-pi-lot instead of crashing", as
   await writeFile(join(root, ".auto-pi-lot", "state.md"), "# state\n");
   await symlink(join(root, "missing.md"), join(root, "dangling.md"));
   assert.deepEqual(findMarkdownFiles(root), [join(root, "a.md")]);
+});
+
+test("code is recognised by its whole fence, so nothing after it is skipped", () => {
+  const missing = () => false;
+  const cases = {
+    "inline code in triple backticks": "```npm test``` runs it\n\n[a](missing.md)\n",
+    "a longer fence around a shorter one": "````md\n```\n````\n\n[a](missing.md)\n",
+    "a fence closed by a longer one": "```\ncode\n`````\n\n[a](missing.md)\n",
+    "a tilde fence that contains backticks": "~~~\n```\n~~~\n\n[a](missing.md)\n",
+    "a reference definition": '[text][ref]\n\n[ref]: missing.md "title"\n',
+  };
+  for (const [name, markdown] of Object.entries(cases)) {
+    assert.equal(checkMarkdownLinks("README.md", markdown, missing).length, 1, name);
+  }
+  const code = "````md\n```\n[a](missing.md)\n[ref]: missing.md\n````\n[^1]: a footnote\n";
+  assert.deepEqual(checkMarkdownLinks("README.md", code, missing), []);
+});
+
+test("the files to check come from git: ignored ones are left out", async () => {
+  const root = await mkdtemp(join(tmpdir(), "apl-links-"));
+  const git = (...args: string[]) => assert.equal(spawnSync("git", args, { cwd: root }).status, 0);
+  git("init", "-q");
+  await writeFile(join(root, ".gitignore"), "PRIVATE.md\n");
+  for (const name of ["tracked.md", "new.md", "PRIVATE.md", "notes.txt"]) await writeFile(join(root, name), "x");
+  git("add", ".gitignore", "tracked.md");
+  assert.deepEqual(markdownFiles(root), [join(root, "new.md"), join(root, "tracked.md")]);
+});
+
+test("a bracketed word followed by prose is not a link definition", () => {
+  assert.deepEqual(findLinkTargets("[Note]: this is prose\n"), []);
+  assert.deepEqual(findLinkTargets("[Note]:\n\n---\n"), [], "a definition does not reach over an empty line");
+  assert.deepEqual(
+    findLinkTargets("[a]: one.md (title)\n[b]: two.md 'title'\n[c]: <three four.md>\n[d]:\n  five.md\n"),
+    ["one.md", "two.md", "three four.md", "five.md"],
+  );
 });

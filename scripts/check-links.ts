@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, normalize, relative, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -18,21 +19,23 @@ function withoutCode(markdown: string): string {
   return markdown
     .split("\n")
     .map((line) => {
-      const marker = /^\s*(```|~~~)/.exec(line)?.[1];
+      const [, marker, rest = ""] = /^\s*(`{3,}|~{3,})(.*)$/.exec(line) ?? [];
       if (fence !== undefined) {
-        if (marker === fence) fence = undefined;
+        // Only the same character, at least as often and alone on its line, closes a block.
+        if (marker?.startsWith(fence) && rest.trim() === "") fence = undefined;
         return "";
       }
-      if (marker !== undefined) {
+      // "```npm test``` runs it" is inline code: the text after an opening fence holds no backtick.
+      if (marker !== undefined && !(marker.startsWith("`") && rest.includes("`"))) {
         fence = marker;
         return "";
       }
-      return line.replace(/`[^`]*`/g, "");
+      return line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)/g, "");
     })
     .join("\n");
 }
 
-/** Link targets (without any title) found in `](...)` markdown link syntax outside code. */
+/** Link targets (without any title) in `](...)` links and `[name]: target` definitions outside code. */
 export function findLinkTargets(markdown: string): string[] {
   const targets: string[] = [];
   const linkPattern = /]\(((?:[^()]|\([^()]*\))+)\)/g;
@@ -43,6 +46,10 @@ export function findLinkTargets(markdown: string): string[] {
     if (target !== undefined) targets.push(pathOfTarget(target));
     match = linkPattern.exec(text);
   }
+  // `[^1]: text` is a footnote and `[Note]: some prose` is text: a definition is one target and a title.
+  const definition =
+    /^ {0,3}\[(?!\^)[^\]]+\]:[ \t]*(?:\r?\n[ \t]*)?(<[^>\n]*>|\S+)(?:[ \t]+(?:"[^"]*"|'[^']*'|\([^)]*\)))?[ \t]*\r?$/gm;
+  for (const [, target = ""] of text.matchAll(definition)) targets.push(pathOfTarget(target));
   return targets;
 }
 
@@ -103,6 +110,21 @@ export function checkMarkdownLinks(
   return errors;
 }
 
+/**
+ * The Markdown files git tracks or would add, so that private, ignored notes are neither read nor
+ * able to fail the check. Outside a git checkout every file under `root` is taken.
+ */
+export function markdownFiles(root: string): string[] {
+  const listed = spawnSync("git", ["ls-files", "-co", "--exclude-standard", "-z", "--", "*.md"], {
+    cwd: root,
+    encoding: "utf8",
+  });
+  if (listed.status !== 0) return findMarkdownFiles(root).sort();
+  const names = [...new Set(listed.stdout.split("\0"))].filter((name) => name !== "");
+  const files = names.map((name) => join(root, name));
+  return files.filter((file) => lstatSync(file, { throwIfNoEntry: false })?.isFile() ?? false).sort();
+}
+
 export function findMarkdownFiles(root: string): string[] {
   const results: string[] = [];
   for (const entry of readdirSync(root)) {
@@ -121,7 +143,7 @@ export function findMarkdownFiles(root: string): string[] {
 
 function main(): void {
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const files = findMarkdownFiles(root).sort();
+  const files = markdownFiles(root);
   const errors: string[] = [];
   for (const file of files) {
     const markdown = readFileSync(file, "utf8");

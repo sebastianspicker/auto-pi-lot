@@ -21,6 +21,8 @@ function runtimeWith(models: { provider: string; id: string }[]): ModelRuntimeLi
       return found === undefined ? undefined : fakeModel(found.provider, found.id);
     },
     getAvailable: async () => models.map((model) => fakeModel(model.provider, model.id)) as never,
+    checkAuth: async () => ({ type: "api_key" }),
+    getError: () => undefined,
   };
 }
 

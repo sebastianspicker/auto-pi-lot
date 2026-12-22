@@ -10,6 +10,7 @@ import {
   isTerminalStatus,
   isWriterRole,
   type JournalEvent,
+  losableReviews,
   type ResultDisposition,
   type RunState,
   replay,
@@ -28,6 +29,7 @@ function randomGraph(rng: Prng, runId: string): GraphSpec {
     role: rng.bool(0.6) ? ("implementer" as const) : ("explorer" as const),
     objective: `Do ${id}`,
     acceptanceCriteria: ["Done"],
+    ...(rng.bool(0.5) ? { checks: [rng.pick(["unit", "lint"])] } : {}),
     limits: { maxTokens: 1000, maxToolCalls: 10 },
   }));
 
@@ -78,6 +80,15 @@ function verifiersAcceptedAndBound(state: RunState, nodeId: string): boolean {
   });
 }
 
+/** Freezes a state all the way down, so a reducer that changed its input in place would throw. */
+function frozen<T>(value: T): T {
+  if (typeof value === "object" && value !== null && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const entry of Object.values(value)) frozen(entry);
+  }
+  return value;
+}
+
 const FAILURE_CATEGORIES: readonly FailureCategory[] = ["worker_crashed", "check_failed", "deadline_exceeded"];
 
 /**
@@ -91,6 +102,9 @@ export function simulate(seed: number): void {
   const rng = new Prng(seed);
   const runId = `run-${seed}`;
   const graph = randomGraph(rng, runId);
+  const validated = validateGraph(graph);
+  assert.ok(validated.ok);
+  const losable = new Set(losableReviews(validated.graph).map(({ producer, verifier }) => `${producer} ${verifier}`));
   const maxConcurrent = rng.intBetween(1, 3);
   const basePolicy = rng.bool(0.5)
     ? { maxConcurrent, maxAttemptsPerNode: rng.intBetween(1, 3) }
@@ -292,6 +306,23 @@ export function simulate(seed: number): void {
     } else if (command.type === "verify_run") {
       const passed = rng.bool(0.8);
       const checkProfileIds = [...new Set(graph.nodes.flatMap((node) => node.checks ?? []))];
+      if (checkProfileIds.length > 0) {
+        // A pass that leaves out a declared check: refused, and the run still waits for a real one.
+        enqueue({
+          type: "run_verified",
+          schemaVersion: 1,
+          eventId: makeId("incomplete"),
+          runId,
+          at: at(),
+          result: {
+            outcome: "passed",
+            sourceDigest: "sha256:final",
+            checkProfileIds: checkProfileIds.slice(1),
+            checkReceiptIds: checkProfileIds.slice(1).map(() => makeId("final-receipt")),
+            reasons: [],
+          },
+        });
+      }
       enqueue(
         {
           type: "run_verified",
@@ -367,7 +398,7 @@ export function simulate(seed: number): void {
    * A host that decides on a `verifying` producer before the reducer asks: an early acceptance
    * must be rejected as `verification_incomplete`, an early rejection (fail fast) applies.
    */
-  function scheduleEarlyDecisions(nodeId: string, attemptId: string): void {
+  function scheduleEarlyDecisions(nodeId: string, attemptId: string, rejectChance = 0.1): void {
     if (rng.bool(0.15)) {
       enqueue(
         {
@@ -384,7 +415,7 @@ export function simulate(seed: number): void {
         { delay: true },
       );
     }
-    if (rng.bool(0.1)) {
+    if (rng.bool(rejectChance)) {
       enqueue(
         {
           type: "acceptance_decided",
@@ -486,6 +517,19 @@ export function simulate(seed: number): void {
       );
     }
 
+    // An accepted producer keeps every accepted review it rested on, unless the plan check warns
+    // that this review can be lost.
+    for (const edge of state.graph?.edges ?? []) {
+      if (edge.condition !== "result_ready" || state.nodes[edge.from]?.disposition !== "accepted") continue;
+      if (losable.has(`${edge.from} ${edge.to}`)) continue;
+      const verifier = state.nodes[edge.to];
+      const bound = state.attempts[verifier?.activeAttemptId ?? ""]?.consumes[edge.from];
+      assert.ok(
+        verifier?.disposition === "accepted" && bound === state.nodes[edge.from]?.activeAttemptId,
+        `seed ${seed}: ${edge.from} is accepted, but its review by ${edge.to} was lost without a warning`,
+      );
+    }
+
     for (const [nodeId, node] of Object.entries(state.nodes)) {
       if (lastDisposition.get(nodeId) === "accepted") {
         assert.ok(
@@ -523,6 +567,32 @@ export function simulate(seed: number): void {
         `seed ${seed}: node ${nodeId} is exhausted with an accepted disposition`,
       );
       lastDisposition.set(nodeId, node.disposition);
+    }
+
+    for (const [nodeId, node] of Object.entries(state.nodes)) {
+      // A result counts only for the work it was built on, also while the run is cancelling.
+      const attempt = state.attempts[node.activeAttemptId ?? ""];
+      if (node.execution === "result_ready") {
+        for (const [producerId, attemptId] of Object.entries(attempt?.consumes ?? {})) {
+          assert.equal(
+            state.nodes[producerId]?.activeAttemptId,
+            attemptId,
+            `seed ${seed}: ${nodeId} still holds a result built on a replaced attempt of ${producerId}`,
+          );
+          assert.ok(
+            ["result_ready", "accepted"].includes(state.attempts[attemptId]?.status ?? "missing"),
+            `seed ${seed}: ${nodeId} still holds a result built on a rejected attempt of ${producerId}`,
+          );
+        }
+      }
+      // An attempt that lost its input is refunded once it has ended. A node settled by cancellation
+      // is not dispatched again, so there it no longer matters.
+      if (state.status === "running") {
+        const refunded = Object.values(state.attempts).filter(
+          (entry) => entry.nodeId === nodeId && entry.invalidated && !["stopping", "dispatched"].includes(entry.status),
+        ).length;
+        assert.equal(node.invalidatedAttemptCount, refunded, `seed ${seed}: ${nodeId} has a wrong refund count`);
+      }
     }
 
     if (state.graph !== null) {
@@ -579,8 +649,14 @@ export function simulate(seed: number): void {
   }
 
   function applyOne(event: JournalEvent): void {
-    const prior = state;
+    const prior = frozen(state);
     const result = decide(state, event);
+    if (event.type === "run_verified" && event.eventId.startsWith("incomplete")) {
+      assert.notEqual(result.rejection, undefined, `seed ${seed}: an incomplete final verification was accepted`);
+    }
+    if (event.type === "run_verified" && prior.status === "cancelling" && result.rejection === undefined) {
+      assert.equal(result.state.status, "cancelled", `seed ${seed}: a late pass beat the cancellation`);
+    }
     if (event.type === "acceptance_decided" && event.eventId.startsWith("early-")) {
       const attempt = prior.attempts[event.attemptId];
       const node = prior.nodes[event.nodeId];
@@ -607,7 +683,15 @@ export function simulate(seed: number): void {
     }
     state = result.state;
     journal.push(event);
-    if (event.type === "cancel_requested") sawAcceptedCancel = true;
+    if (event.type === "cancel_requested") {
+      sawAcceptedCancel = true;
+      // Verdicts that were on their way when the cancel arrived, also against results others built on.
+      for (const [nodeId, node] of Object.entries(state.nodes)) {
+        if (node.disposition === "verifying" && node.activeAttemptId !== null) {
+          scheduleEarlyDecisions(nodeId, node.activeAttemptId, 0.6);
+        }
+      }
+    }
     if (event.type === "attempt_dispatched") scheduleWorkerOutcome(event.attemptId, event.fencingToken);
     if (event.type === "result_proposed") {
       const attempt = state.attempts[event.attemptId];
@@ -622,6 +706,48 @@ export function simulate(seed: number): void {
     for (const command of result.commands) handleCommand(command);
   }
 
+  /**
+   * The process dies: whatever was not in the journal is lost. The next one replays the journal and
+   * reconciles as `RunHost.resume` does.
+   */
+  function crashAndResume(): void {
+    inbox.length = 0;
+    deferred.length = 0;
+    const replayed = replay(journal);
+    assert.deepStrictEqual(replayed, { state, rejections: [] }, `seed ${seed}: the journal lost something in a crash`);
+    const interrupted = replayed.state;
+    state = interrupted;
+    if (interrupted.verificationRequested) handleCommand({ type: "verify_run" });
+    for (const [nodeId, node] of Object.entries(interrupted.nodes)) {
+      if (node.execution === "ready" && node.reservedAttemptId !== null && node.reservedFencingToken !== null) {
+        handleCommand({
+          type: "dispatch",
+          nodeId,
+          attemptId: node.reservedAttemptId,
+          fencingToken: node.reservedFencingToken,
+          consumes: node.reservedConsumes ?? {},
+          repairOf: node.lastRejection,
+        });
+      }
+      if (node.execution === "result_ready" && node.acceptanceRequested && node.activeAttemptId !== null) {
+        handleCommand({ type: "evaluate_acceptance", nodeId, attemptId: node.activeAttemptId });
+      }
+    }
+    for (const [attemptId, attempt] of Object.entries(interrupted.attempts)) {
+      if (attempt.status !== "dispatched" && attempt.status !== "stopping") continue;
+      applyOne({
+        type: "lease_expired",
+        schemaVersion: 1,
+        eventId: makeId("crash"),
+        runId,
+        at: at(),
+        attemptId,
+        fencingToken: attempt.fencingToken,
+      });
+    }
+  }
+
+  const crashAtStep = rng.bool(0.4) ? rng.intBetween(1, 40) : -1;
   let step = 0;
   applyOne({ type: "run_started", schemaVersion: 1, eventId: makeId("start"), runId, at: at(), graph, policy });
 
@@ -635,6 +761,8 @@ export function simulate(seed: number): void {
         deferred.splice(i, 1);
       }
     }
+
+    if (step === crashAtStep) crashAndResume();
 
     if (willCancel && step === cancelAtStep && state.status === "running") {
       inbox.push({
