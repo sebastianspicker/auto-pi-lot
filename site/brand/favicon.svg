@@ -1,13 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="auto-pi-lot">
   <title>auto-pi-lot</title>
   <style>
-    .open { fill: #0a4bff; }
-    .solid { fill: #000; }
+    .ink { fill: #1a1c1f; }
+    .accepted { fill: #18794e; }
+    .cut { stroke: #c4122f; }
     @media (prefers-color-scheme: dark) {
-      .open { fill: #7ea6ff; }
-      .solid { fill: #fff; }
+      .ink { fill: #eceef0; }
+      .accepted { fill: #5cc894; }
+      .cut { stroke: #ff7a7a; }
     }
   </style>
-  <path class="open" d="M0 1h11v6H0zM2 3v2h7V3z"/>
-  <path class="solid" d="M5 9h11v6H5z"/>
+  <path class="ink" d="M10 0h2v16h-2z"/>
+  <circle class="accepted" cx="11" cy="8" r="4"/>
+  <path class="cut" stroke-width="2" d="M.8 5.8l4.4 4.4m0-4.4l-4.4 4.4"/>
 </svg>
