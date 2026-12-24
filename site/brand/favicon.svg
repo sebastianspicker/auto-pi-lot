@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" role="img" aria-label="auto-pi-lot">
+  <title>auto-pi-lot</title>
+  <style>
+    .open { fill: #0a4bff; }
+    .solid { fill: #000; }
+    @media (prefers-color-scheme: dark) {
+      .open { fill: #7ea6ff; }
+      .solid { fill: #fff; }
+    }
+  </style>
+  <path class="open" d="M0 1h11v6H0zM2 3v2h7V3z"/>
+  <path class="solid" d="M5 9h11v6H5z"/>
+</svg>

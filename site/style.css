@@ -1,42 +1,46 @@
 /*
- * Trace viewer. The page is a reviewed log: a state matrix over the full event list.
- * System fonts, one accent colour (rejection), state carried by glyph shape.
+ * Trace viewer. One rule: what is proposed is drawn hollow, what is accepted is drawn solid.
+ * Black and white plus two colours: --open for results nobody has settled, --cut for rejected events.
  */
+
+@font-face {
+  font-family: Archivo;
+  src: url("fonts/archivo.woff2") format("woff2");
+  font-weight: 400 800;
+  font-stretch: 100% 125%;
+  font-display: swap;
+}
 
 /* ---------- Tokens ---------- */
 
 :root {
+  --sans: Archivo, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Segoe UI Mono", Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
-  --page: 76rem;
-  --cell: 2.1rem;
 
-  --bg: #ffffff;
-  --ink: #111111;
-  --ink-2: #505050;
-  --ink-3: #6b6b6b;
-  --faint: #6b6b6b;
-  --rule: #e2e2e2;
-  --tint: #f4f4f2;
-  --selected: #fff4cc;
-  --reject: #b3261e;
-  --reject-bg: #fdf0ef;
+  --row: 34px;
+  --inset: 8px;
+  --task: 28px;
+  --attempt: 14px;
+
+  --bg: #fff;
+  --ink: #000;
+  --ink-2: #4a4a4a;
+  --tint: #ededed;
+  --open: #0a4bff;
+  --cut: #d0021b;
 
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #171717;
-    --ink: #ececec;
-    --ink-2: #b4b4b4;
-    --ink-3: #8f8f8f;
-    --faint: #8f8f8f;
-    --rule: #2f2f2f;
-    --tint: #212121;
-    --selected: #2a2716;
-    --reject: #ff8074;
-    --reject-bg: #2e1d1b;
+    --bg: #000;
+    --ink: #fff;
+    --ink-2: #b5b5b5;
+    --tint: #222;
+    --open: #7ea6ff;
+    --cut: #ff6a5c;
+
     color-scheme: dark;
   }
 }
@@ -55,12 +59,12 @@ html {
 }
 
 body {
-  max-width: var(--page);
+  max-width: 88rem;
   margin: 0 auto;
-  padding: 0 1rem 3rem;
+  padding: 0 2rem 3rem;
   background: var(--bg);
   color: var(--ink);
-  font: 15px / 1.55 var(--sans);
+  font: 1rem / 1.5 var(--sans);
   font-variant-numeric: tabular-nums;
 }
 
@@ -69,12 +73,23 @@ h2,
 h3,
 p,
 ul,
-ol,
 dl,
 dd,
-figure,
 pre {
   margin: 0;
+  padding: 0;
+}
+
+ul {
+  list-style: none;
+}
+
+h1,
+h2 {
+  font-stretch: 125%;
+  font-weight: 700;
+  line-height: 1.2;
+  text-wrap: balance;
 }
 
 a {
@@ -83,21 +98,24 @@ a {
   text-underline-offset: 0.2em;
 }
 
+a:hover {
+  text-decoration-thickness: 2px;
+}
+
 code,
 kbd,
 pre {
   font-family: var(--mono);
-  font-size: 0.9em;
+  font-size: 0.875em;
 }
 
 kbd {
   padding: 0 0.3em;
-  border: 1px solid var(--rule);
-  border-radius: 3px;
+  border: 1px solid var(--ink-2);
 }
 
 :focus-visible {
-  outline: 2px solid var(--ink);
+  outline: 3px solid var(--open);
   outline-offset: 2px;
 }
 
@@ -112,9 +130,10 @@ kbd {
 
 .skip {
   position: absolute;
+  top: -4rem;
   left: 1rem;
-  top: -3rem;
-  padding: 0.4rem 0.6rem;
+  z-index: 2;
+  padding: 0.4rem 0.7rem;
   background: var(--ink);
   color: var(--bg);
 }
@@ -128,529 +147,672 @@ kbd {
 .top {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
-  align-items: baseline;
-  gap: 0.25rem 1rem;
-  padding: 1rem 0 0.9rem;
-  border-bottom: 1px solid var(--rule);
-  font-family: var(--mono);
-  font-size: 0.9rem;
-}
-
-.top .name {
-  white-space: nowrap;
-}
-
-.name a {
-  font-weight: 700;
-  text-decoration: none;
+  gap: 0.5rem 2rem;
+  padding: 1.5rem 0 1.25rem;
 }
 
 .top nav {
   display: flex;
-  gap: 1.1rem;
+  gap: 1.25rem;
 }
 
-.load-error {
-  max-width: 44rem;
-  margin: 1.5rem 0;
-  padding: 1rem 1.25rem;
-  border-left: 3px solid var(--reject);
-  background: var(--reject-bg);
+.wordmark {
+  display: block;
+  width: 13.5rem;
+  height: auto;
+  fill: var(--ink);
 }
 
-.load-error h2 {
-  font-size: 1rem;
+.wordmark .open {
+  fill: var(--open);
 }
 
-.load-error p {
-  margin-top: 0.4rem;
+.intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem 3rem;
 }
 
-.about {
-  max-width: 44rem;
-  padding: 1.5rem 0 1.25rem;
-  color: var(--ink-2);
+.intro p {
+  flex: 1 1 24rem;
+  max-width: 41rem;
 }
 
-.about p + p {
-  margin-top: 0.5rem;
+.key,
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.4rem;
 }
 
-.status {
-  font-size: 0.9rem;
+.key li,
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 .loading,
-.notice {
-  padding: 1rem 0;
-  color: var(--ink-2);
+.notice,
+.load-error {
+  margin-top: 2rem;
 }
 
-body:not(.is-loading) .loading,
-body.is-loading .scenarios,
-body.is-loading .trace {
-  display: none;
+.load-error {
+  max-width: 41rem;
+  padding-top: 1rem;
+  border-top: 3px solid var(--cut);
 }
 
-/* ---------- Scenario list ---------- */
+.load-error p {
+  margin-top: 0.5rem;
+}
+
+/* ---------- Symbols ---------- */
+
+.symbol {
+  flex: none;
+  width: 24px;
+  height: 18px;
+  overflow: visible;
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+
+.symbol .fill {
+  fill: var(--ink);
+  stroke: none;
+}
+
+.symbol.open,
+.symbol.checking {
+  stroke: var(--open);
+  stroke-width: 3;
+}
+
+.symbol.checking {
+  stroke-dasharray: 5 3;
+}
+
+.symbol .link {
+  stroke-width: 7;
+}
+
+.symbol .hollow {
+  stroke: var(--bg);
+  stroke-width: 3;
+}
+
+.symbol.event-rejected {
+  stroke: var(--cut);
+}
+
+/* ---------- Scenarios ---------- */
+
+.scenarios {
+  margin-top: 1.5rem;
+}
 
 .scenarios ul {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 1.75rem;
-  padding: 0;
-  list-style: none;
-  border-bottom: 1px solid var(--rule);
-  font-family: var(--mono);
-  font-size: 0.9rem;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .scenarios a {
-  display: inline-block;
-  margin-bottom: -1px;
-  padding: 0.6rem 0 0.55rem;
-  border-bottom: 2px solid transparent;
-  color: var(--ink-2);
+  display: block;
+  height: 100%;
+  padding: 0.6rem 0.75rem 0.65rem 0;
+  border-top: 1px solid var(--ink);
   text-decoration: none;
 }
 
-.scenarios a:hover {
-  color: var(--ink);
+.scenarios a[aria-current="true"] {
+  padding-top: calc(0.6rem - 5px);
+  border-top-width: 6px;
 }
 
-.scenarios a[aria-current="true"] {
-  border-bottom-color: var(--ink);
-  color: var(--ink);
+.scenarios .name {
+  display: block;
+  font-weight: 700;
+}
+
+.scenarios a:hover .name {
+  text-decoration: underline;
 }
 
 .scenarios .count {
-  color: var(--ink-3);
+  color: var(--ink-2);
+  font-size: 0.875rem;
 }
 
-.scenarios .rejected {
-  color: var(--reject);
-}
-
-/* ---------- Scenario head ---------- */
+/* ---------- Scenario ---------- */
 
 .trace:focus {
   outline: none;
 }
 
-.trace h1 {
-  margin-top: 1.75rem;
-  font-size: 1.35rem;
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.3;
+.head {
+  margin-top: 1.25rem;
 }
 
-.summary {
-  max-width: 50rem;
-  margin-top: 0.35rem;
-  color: var(--ink-2);
+.head h1 {
+  font-size: 1.6rem;
+}
+
+.head p {
+  max-width: 52rem;
+  margin-top: 0.4rem;
 }
 
 .facts {
+  color: var(--ink-2);
+}
+
+.layout {
   display: grid;
-  grid-template-columns: max-content minmax(0, 1fr);
-  gap: 0.2rem 1.25rem;
-  margin-top: 1.1rem;
-  font-family: var(--mono);
-  font-size: 0.85rem;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0 2.5rem;
+  align-items: start;
+  margin-top: 1rem;
 }
 
-.facts dt {
-  color: var(--ink-3);
+/* ---------- The run table ---------- */
+
+.chart {
+  position: relative;
+  padding-top: var(--links, 0);
 }
 
-.facts .edge {
-  white-space: nowrap;
+.links {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: var(--links, 0);
+  overflow: visible;
+  fill: none;
 }
 
-.facts .edge + .edge::before {
-  content: ",  ";
-  white-space: pre;
+.links .line {
+  stroke: var(--ink);
+  stroke-width: 7;
 }
 
-.facts .condition {
-  color: var(--ink-3);
+.links .hollow {
+  stroke: var(--bg);
+  stroke-width: 3;
 }
 
-/* ---------- Task graph ---------- */
-
-.graph-frame {
-  margin-top: 1.25rem;
-}
-
-/* The graph keeps its natural size and scrolls sideways on a narrow screen, like the matrix. */
-.graph-scroll {
-  overflow-x: auto;
-}
-
-.graph-frame svg {
-  display: block;
-  font-family: var(--mono);
-}
-
-.graph-frame .node text {
+.links .tip {
   fill: var(--ink);
 }
 
-.graph-frame .node .name {
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.graph-frame .node .role {
-  fill: var(--ink-3);
-  font-size: 10px;
-}
-
-.graph-frame .node.unchanged rect {
-  stroke: var(--faint);
-}
-
-.graph-frame .node.unchanged text,
-.graph-frame .node.unchanged .role {
-  fill: var(--faint);
-}
-
-.graph-frame .binding {
-  fill: var(--ink-3);
-  font-size: 10px;
-  paint-order: stroke;
-  stroke: var(--bg);
-  stroke-width: 3px;
-}
-
-/* ---------- State matrix ---------- */
-
-.matrix-frame {
-  margin-top: 1.25rem;
-  padding: 1rem 0 0.9rem;
-  border-top: 1px solid var(--rule);
-  border-bottom: 1px solid var(--rule);
-}
-
-.matrix-scroll {
-  /* Keep absolutely positioned screen-reader labels inside this scrolling container. */
-  position: relative;
-  overflow-x: auto;
-}
-
-.matrix {
+table {
+  width: 100%;
   border-collapse: collapse;
-  font-family: var(--mono);
-  font-size: 1.15rem;
 }
 
-.matrix th,
-.matrix td {
-  height: 2.1rem;
+th,
+td {
+  height: var(--row);
   padding: 0;
   font-weight: 400;
-  text-align: center;
-}
-
-.matrix td,
-.matrix thead th:not(:first-child) {
-  width: var(--cell);
-  min-width: var(--cell);
-  cursor: pointer;
-}
-
-/* The label column stays put while a wide matrix scrolls sideways. */
-.matrix th[scope="row"],
-.matrix thead th:first-child {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  background: var(--bg);
-}
-
-.matrix th[scope="row"] {
-  padding-right: 1.25rem;
-  font-size: 0.9rem;
   text-align: left;
+  vertical-align: middle;
+}
+
+thead th {
+  height: auto;
+  padding-bottom: 0.35rem;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  line-height: 1.2;
+  vertical-align: bottom;
   white-space: nowrap;
 }
 
-.matrix tr.run th[scope="row"],
-.matrix tr.attempt th[scope="row"],
-.matrix tr.reducer th[scope="row"] {
-  color: var(--ink-3);
-}
-
-.matrix tr.reducer > *,
-.matrix tbody.attempts tr:first-child > * {
-  border-top: 1px solid var(--rule);
-}
-
-.matrix thead th,
-.matrix tr.reducer td {
-  font-size: 0.75rem;
-  color: var(--ink-3);
-}
-
-/* Unchanged since the previous event: faint. A rejected event is a column of faint cells. */
-.matrix td.unchanged {
-  color: var(--faint);
-}
-
-.matrix .rejected {
-  background: var(--reject-bg);
-}
-
-.matrix tr.reducer td.rejected {
-  color: var(--reject);
+thead .task-name {
+  padding: 0.3rem 1.25rem 0.2rem 0;
+  color: var(--ink);
+  font-size: 1rem;
   font-weight: 700;
 }
 
-.matrix .selected {
-  background: var(--selected);
+[data-step] {
+  cursor: pointer;
 }
 
-.matrix td.subject {
-  box-shadow: inset 0 -2px 0 var(--ink);
+[data-step]:hover,
+[data-step].is-selected {
+  background: var(--tint);
 }
 
-.matrix thead th.selected {
-  box-shadow: inset 0 -2px 0 var(--ink);
+.number {
+  width: 2.75rem;
+  padding-left: 0.5rem;
+  color: var(--ink-2);
+}
+
+.is-selected .number {
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.time {
+  width: 3.6rem;
+  color: var(--ink-2);
+}
+
+.lane {
+  --width: var(--task);
+
+  position: relative;
+  width: calc(var(--width) + 12px);
+}
+
+.lane.attempt {
+  --width: var(--attempt);
+}
+
+.permits {
+  width: 4rem;
+  color: var(--ink-2);
+}
+
+.permits.changed {
   color: var(--ink);
   font-weight: 700;
 }
 
-/* A selected rejected column keeps its shading; the header underline marks the selection. */
-.matrix .rejected.selected {
-  background: var(--reject-bg);
+/* A lane follows one task or attempt down the table. A box opens when a result is proposed. */
+.box {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--width);
 }
 
-.legend {
+.box.starts {
+  top: var(--inset);
+}
+
+.box.ends {
+  bottom: var(--inset);
+}
+
+.box.running,
+.box.stopping {
+  left: calc(var(--width) / 2 - 1px);
+  width: 0;
+  border-left: 2px solid var(--ink);
+}
+
+.box.stopping {
+  border-left-style: dashed;
+}
+
+.box.open,
+.box.checking {
+  border: 0 solid var(--open);
+  border-width: 0 3px;
+}
+
+.box.checking {
+  border-style: dashed;
+}
+
+.box.open.starts,
+.box.checking.starts {
+  border-top-width: 3px;
+}
+
+.box.open.ends,
+.box.checking.ends {
+  border-bottom-width: 3px;
+}
+
+.box.accepted {
+  background: var(--ink);
+}
+
+.lane .symbol {
+  position: absolute;
+  top: calc(50% - 9px);
+  left: calc(var(--width) / 2 - 12px);
+}
+
+.attempt .symbol {
+  transform: scale(0.75);
+}
+
+/* A rejected event changes nothing: the lanes stop, a line cuts across, the lanes go on. */
+.is-cut .lane::before,
+.is-cut .permits::before {
+  position: absolute;
+  top: calc(50% - 1.5px);
+  right: 0;
+  left: 0;
+  height: 3px;
+  background: var(--cut);
+  content: "";
+}
+
+.is-cut .permits {
+  position: relative;
+}
+
+/* Still read aloud: the count did not change either. */
+.is-cut .permits span {
+  opacity: 0;
+}
+
+.event .line {
   display: flex;
   flex-wrap: wrap;
-  gap: 0.25rem 1.1rem;
-  margin-top: 0.75rem;
-  color: var(--ink-2);
-  font-size: 0.8rem;
-}
-
-.legend .glyph {
-  margin-right: 0.35em;
-  color: var(--ink);
-  font-family: var(--mono);
-}
-
-/* ---------- Event log ---------- */
-
-.log {
-  margin-top: 0.5rem;
-  padding: 0;
-  list-style: none;
-}
-
-.log > li {
-  border-bottom: 1px solid var(--rule);
-}
-
-.line {
-  display: grid;
-  grid-template-columns: 2.2rem 3.4rem 11.5rem 6.5rem minmax(0, 1fr) auto;
-  gap: 0 1rem;
-  align-items: baseline;
+  gap: 0 0.9rem;
   width: 100%;
-  padding: 0.45rem 0.5rem;
+  min-height: var(--row);
+  padding: 0.35rem 0.75rem;
   border: 0;
   background: none;
   color: inherit;
-  font: 0.85rem / 1.55 var(--mono);
+  font: 0.875rem / 1.45 var(--mono);
   text-align: left;
   cursor: pointer;
 }
 
-.line:hover {
-  background: var(--tint);
-}
-
-.line .number,
-.line .time {
-  color: var(--ink-3);
-}
-
-.line .arguments {
-  overflow: hidden;
+.event .line .about {
   color: var(--ink-2);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.line .outcome {
-  color: var(--ink-3);
-  text-align: right;
-}
-
-.is-rejected {
-  box-shadow: inset 3px 0 0 var(--reject);
-}
-
-.is-rejected .line .outcome {
-  color: var(--reject);
+.event .line .outcome {
+  flex-basis: 100%;
+  color: var(--cut);
   font-weight: 700;
 }
 
-.is-selected .line {
-  background: var(--selected);
+.event .line .code {
+  display: inline-block;
 }
 
-.is-selected .line .number {
-  color: var(--ink);
+.is-selected .event .type {
   font-weight: 700;
 }
 
-/* Expanded event: the note, then the reducer's answer beside the event the host sent. */
+/* ---------- The selected event ---------- */
+
 .detail {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 1rem 2rem;
-  padding: 0.35rem 0.5rem 1.1rem 3.2rem;
+  padding: 1rem 0 1.5rem;
+}
+
+.detail h2 {
+  font-size: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+/* Under its row, the event is already named by the row itself. */
+.detail-row h2,
+.detail-row .place {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.detail.is-rejected h2 {
+  color: var(--cut);
 }
 
 .detail h3 {
-  margin-bottom: 0.3rem;
-  color: var(--ink-3);
-  font: 400 0.75rem var(--mono);
-}
-
-.note {
-  grid-column: 1 / -1;
-  max-width: 48rem;
-}
-
-.verdict {
-  font-family: var(--mono);
-  font-size: 0.85rem;
-}
-
-.verdict .code {
-  color: var(--reject);
+  margin-top: 1.1rem;
+  font-size: 0.875rem;
   font-weight: 700;
 }
 
-.verdict .message {
-  margin-top: 0.25rem;
+.detail .place {
+  margin-top: 0.3rem;
   color: var(--ink-2);
+  font-size: 0.875rem;
+}
+
+.detail .note,
+.detail .message {
+  max-width: 41rem;
+  margin-top: 0.5rem;
+}
+
+.detail .message,
+.detail .commands,
+.detail .states {
+  font-size: 0.9375rem;
   overflow-wrap: anywhere;
 }
 
-.commands {
-  margin-top: 0.75rem;
-  padding: 0;
-  list-style: none;
-  font-family: var(--mono);
-  font-size: 0.85rem;
+.detail .commands li + li {
+  margin-top: 0.2rem;
 }
 
-.commands li {
-  overflow-wrap: anywhere;
+.detail .states {
+  display: grid;
+  grid-template-columns: 24px max-content minmax(0, 1fr);
+  gap: 0.3rem 0.7rem;
+  align-items: center;
+  margin-top: 0.3rem;
 }
 
-.commands .none {
-  color: var(--ink-3);
+.states dt {
+  display: contents;
+  font-weight: 700;
 }
 
-.payload pre {
-  padding: 0.6rem 0.75rem;
+.states dt.sub {
+  font-weight: 400;
+}
+
+.detail pre {
+  margin-top: 0.4rem;
+  padding: 0.7rem 0.85rem;
   background: var(--tint);
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   line-height: 1.5;
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
-/* ---------- Footer ---------- */
+/* ---------- Legend and footer ---------- */
+
+.legend {
+  margin-top: 1.5rem;
+}
+
+.legend,
+.foot {
+  font-size: 0.9375rem;
+}
 
 .foot {
+  max-width: 52rem;
   margin-top: 2rem;
-  color: var(--ink-2);
-  font-size: 0.85rem;
+}
+
+.foot a {
+  white-space: nowrap;
 }
 
 .foot p + p {
-  margin-top: 0.35rem;
+  margin-top: 0.6rem;
 }
 
 .replay {
-  font-family: var(--mono);
   font-weight: 700;
 }
 
-.replay.ok {
-  color: var(--ink);
-}
-
 .replay.failed {
-  color: var(--reject);
+  color: var(--cut);
 }
 
-/* ---------- Narrow screens ---------- */
+/* ---------- Loading ---------- */
 
-@media (max-width: 760px) {
+body:not(.is-loading) .loading,
+body.is-loading .key,
+body.is-loading .scenarios,
+body.is-loading .trace {
+  display: none;
+}
+
+/* ---------- Wide: the selected event beside the table (same widths in app.js) ---------- */
+
+@media (min-width: 1180px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 23.5rem;
+  }
+
+  .side {
+    position: sticky;
+    top: 0;
+    max-height: 100vh;
+    overflow-y: auto;
+  }
+
+  .side .detail {
+    padding-top: 0.75rem;
+    border-top: 6px solid var(--ink);
+  }
+
+  .side .detail.is-rejected {
+    border-top-color: var(--cut);
+  }
+}
+
+@media (max-width: 900px) {
+  .permits {
+    width: 3.4rem;
+  }
+
+  .event .line {
+    padding: 0.35rem 0.25rem;
+  }
+}
+
+/* ---------- Narrow: tasks only; attempts, run and permits move into the detail ---------- */
+
+@media (max-width: 700px) {
   :root {
-    --cell: 1.75rem;
+    --row: 36px;
+  }
+
+  body {
+    padding: 0 1rem 2rem;
+  }
+
+  .top {
+    padding: 1rem 0 0.75rem;
   }
 
   .top nav {
-    gap: 0.8rem;
+    gap: 0.9rem;
+    font-size: 0.875rem;
   }
 
-  .facts .edge {
-    display: block;
-    white-space: normal;
+  .wordmark {
+    width: 9rem;
   }
 
-  .facts .edge + .edge::before {
-    content: none;
+  .intro,
+  .head,
+  .legend,
+  .foot {
+    font-size: 0.9375rem;
   }
 
-  .line {
-    grid-template-columns: 2rem minmax(0, 1fr) auto;
-    grid-template-areas:
-      "number event outcome"
-      ". node node"
-      ". arguments arguments";
+  .scenarios {
+    margin-top: 1rem;
   }
 
-  .line .number {
-    grid-area: number;
+  .scenarios ul {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 1rem;
   }
 
-  .line .time {
+  .scenarios a {
+    padding: 0.35rem 0 0.4rem;
+  }
+
+  .scenarios a[aria-current="true"] {
+    padding-top: calc(0.35rem - 3px);
+    border-top-width: 4px;
+  }
+
+  /* The table comes before the summary, so the first screen shows the event and its reason. */
+  .trace {
+    display: flex;
+    flex-direction: column;
+    margin-top: 0.75rem;
+  }
+
+  .head {
+    display: contents;
+  }
+
+  .layout {
+    margin-top: 0.75rem;
+  }
+
+  .key {
+    gap: 0.35rem 1rem;
+  }
+
+  .key .more {
     display: none;
   }
 
-  .line .event {
-    grid-area: event;
-    overflow-wrap: anywhere;
+  #scenario-summary,
+  .facts {
+    order: 1;
   }
 
-  .line .node {
-    grid-area: node;
-    color: var(--ink-2);
+  #scenario-summary {
+    margin-top: 1.25rem;
   }
 
-  .line .arguments {
-    grid-area: arguments;
-    white-space: normal;
-    overflow-wrap: anywhere;
+  .head h1 {
+    font-size: 1.2rem;
   }
 
-  .line .outcome {
-    grid-area: outcome;
+  .number {
+    width: 1.9rem;
+    padding-left: 0.25rem;
+  }
+
+  thead .task-name {
+    padding-right: 0.6rem;
+    font-size: 0.8125rem;
+  }
+
+  .event .line {
+    padding: 0.2rem 0 0.2rem 0.25rem;
+    font-size: 0.775rem;
   }
 
   .detail {
-    grid-template-columns: minmax(0, 1fr);
-    padding-left: 2.5rem;
+    padding: 0.75rem 0 1.25rem 0.25rem;
+  }
+}
+
+/* ---------- Forced colours: keep hollow and solid apart without our palette ---------- */
+
+@media (forced-colors: active) {
+  .box.accepted,
+  .is-cut .lane::before,
+  .is-cut .permits::before {
+    background: CanvasText;
+    forced-color-adjust: none;
   }
 }

@@ -1,4 +1,9 @@
-# auto-pi-lot
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="site/brand/wordmark-dark.svg">
+    <img src="site/brand/wordmark.svg" alt="auto-pi-lot" width="420">
+  </picture>
+</h1>
 
 [![checks](https://github.com/sebastianspicker/auto-pi-lot/actions/workflows/ci.yml/badge.svg)](https://github.com/sebastianspicker/auto-pi-lot/actions/workflows/ci.yml)
 
